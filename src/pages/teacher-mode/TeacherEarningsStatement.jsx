@@ -27,13 +27,13 @@ export default function TeacherEarningsStatement({ centerId, centers = [], onCen
     },
     []
   );
-  const load = async (pdf = false) => {
+  const load = async (pdf = false, byStudent = false) => {
     const current = ++requestId.current;
     setBusy(true);
     setError('');
     try {
       const response = await api.get(`/earnings/statement${pdf ? '.pdf' : ''}`, {
-        params: { from, to, centerId: centerId || undefined },
+        params: { from, to, centerId: centerId || undefined, groupBy: byStudent ? 'student' : undefined },
         ...(pdf ? { responseType: 'blob' } : {}),
       });
       if (current !== requestId.current) return;
@@ -41,7 +41,7 @@ export default function TeacherEarningsStatement({ centerId, centers = [], onCen
         const url = URL.createObjectURL(response.data),
           a = document.createElement('a');
         a.href = url;
-        a.download = `clemify-earnings-${centerId || 'all-centers'}-${from}-${to}.pdf`;
+        a.download = `E.G.O-earnings-${centerId || 'all-centers'}-${from}-${to}.pdf`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 30000);
       } else setReport(response.data.data);
@@ -120,6 +120,9 @@ export default function TeacherEarningsStatement({ centerId, centers = [], onCen
             onClick={() => load(true)}
           >
             Download PDF
+          </button>
+          <button type="button" disabled={busy || !from || !to || from > to} onClick={() => load(true, true)}>
+            Salary monthly PDF
           </button>
         </div>
       </form>

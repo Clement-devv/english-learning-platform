@@ -9,7 +9,7 @@ import ClassModal from '../teacher/components/classes/ClassModal';
 import TeacherEarningsHistory from './TeacherEarningsHistory';
 import TeacherEarningsStatement from './TeacherEarningsStatement';
 import { PanelHeading, StudioEmpty, StudioIntro } from './StudioUI';
-import { studioMoney } from './studioFormatting';
+import { currencyFactor, studioMoney } from './studioFormatting';
 
 const time = date => new Date(date).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
@@ -59,11 +59,42 @@ export function LessonsSection({ centerId, center, centers, students, work, busy
   </>;
 }
 
-export function EarningsSection({ earnings, centerId, onCenterChange }) {
+export function EarningsSection({ earnings, centerId, onCenterChange, busy, run }) {
   const selected = earnings.filter(c => !centerId || c._id === centerId);
+  const paymentCenter = earnings.find(c => c._id === centerId);
+  const factor = paymentCenter ? currencyFactor(paymentCenter.currency) : 1;
+  const [statementVersion, setStatementVersion] = useState(0);
+  function recordPayment(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    run(async () => {
+      const note = [data.get('kind'), data.get('note').trim()].filter(Boolean).join(' — ');
+      await api.post('/receipts', {
+        centerId, amountMinor: Math.round(Number(data.get('amount')) * factor),
+        receivedAt: data.get('date'), note,
+      });
+      form.reset();
+      setStatementVersion(v => v + 1);
+    });
+  }
   return <><StudioIntro eyebrow="YOUR WORK, ACCOUNTED FOR" title="A clearer picture of your earnings.">Completed classes automatically add earnings using the rate saved for each center.</StudioIntro>
-    <TeacherEarningsStatement centerId={centerId} centers={earnings} onCenterChange={onCenterChange} /><div className="tm-earnings-layout">
-      <section className="tm-records-panel"><div className="tm-list-toolbar"><h3>Earnings by center</h3><span className="tm-muted">Booked rates are preserved</span></div>{!selected.length ? <StudioEmpty icon={Wallet} title="Your work adds up.">Earnings appear as you complete lessons. Add your first managed center to begin.</StudioEmpty> : selected.map(c => <article className="tm-card tm-earnings-record" key={c._id}><div className="tm-row"><h3><Building2 size={17} />{c.name}</h3><span className="tm-tag">{c.archived ? 'Archived center' : 'Managed center'}</span></div>{(c.currentTotals || c.totals).map(t => <div className="tm-currency-block" key={t.currency}><span className="tm-eyebrow">{t.currency} · LESSON EARNINGS</span>{c.salaryPeriod && <div className="tm-salary-period"><strong>Current pay period</strong><p>{new Date(c.salaryPeriod.start).toLocaleDateString(undefined, { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" })} – {new Date(c.salaryPeriod.end).toLocaleDateString(undefined, { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" })} · Payday {new Date(c.salaryPeriod.payDate).toLocaleDateString(undefined, { timeZone: "UTC", day: "numeric", month: "short" })}</p></div>}<div className="tm-earnings-amounts"><div><span>Earned · {t.lessons || 0} classes</span><strong>{studioMoney(t.earned, t.currency)}</strong></div><div><span>Charges</span><strong>{studioMoney(t.chargesTotal || 0, t.currency)}</strong></div><div><span>After charges</span><strong>{studioMoney(t.net ?? t.earned, t.currency)}</strong></div><div><span>Received</span><strong>{studioMoney(t.received, t.currency)}</strong></div></div>{t.charges?.length > 0 && <details className="tm-salary-charge-details"><summary>View calendar-month charges</summary>{t.charges.map((charge, i) => <div className="tm-row" key={`${charge.month}-${i}`}><span>{charge.month} · {charge.name}{charge.kind === "percent" ? ` (${charge.value / 100}%)` : ""}</span><strong>{studioMoney(charge.amountMinor, t.currency)}</strong></div>)}</details>}<div className="tm-payment-meter" aria-hidden="true"><span style={{ width: `${t.earned ? Math.min(100, t.received / Math.max(1, t.net ?? t.earned) * 100) : 0}%` }} /></div><div className="tm-row tm-payment-balance"><span>{t.outstanding < 0 ? 'Advance received' : 'Outstanding'}</span><strong>{studioMoney(Math.abs(t.outstanding), t.currency)}</strong></div></div>)}{c.periodHistory?.length > 0 && <details><summary>Previous pay periods</summary>{c.periodHistory.map(p => <section key={p.start + p.currency} className="tm-currency-block"><strong>{p.start.slice(0, 10)} – {p.end.slice(0, 10)} · {p.currency}</strong><p>{p.lessons} classes · Earned {studioMoney(p.earned, p.currency)} · Charges {studioMoney(p.chargesTotal, p.currency)}</p><p>Final salary {studioMoney(p.net, p.currency)} · Received {studioMoney(p.received, p.currency)} · Balance {studioMoney(p.outstanding, p.currency)}</p></section>)}</details>}</article>)}</section>
+    <details className="tm-card"><summary>Record a payment from a center</summary>
+      <label>Paying center<select value={centerId || ''} disabled={busy} onChange={e => onCenterChange(e.target.value)}>
+        <option value="">Choose a center</option>
+        {earnings.map(c => <option key={c._id} value={c._id}>{c.name}</option>)}
+      </select></label>
+      {paymentCenter && <form key={centerId} onSubmit={recordPayment}><fieldset disabled={busy} style={{ border: 0, padding: 0 }}>
+        <label>Payment type<select name="kind"><option>Salary payment</option><option>Salary advance</option><option>Loan</option><option>Other payment</option></select></label>
+        <label>Amount received ({paymentCenter.currency})<input name="amount" type="number" min={1 / factor} step={1 / factor} max={1000000000 / factor} required /></label>
+        <label>Date received<input name="date" type="date" required /></label>
+        <label>Note (optional)<input name="note" maxLength={950} /></label>
+        <p className="tm-muted">The date received determines which payday this payment counts toward.</p>
+        <button className="tm-primary">Record payment</button>
+      </fieldset></form>}
+    </details>
+    <TeacherEarningsStatement key={statementVersion} centerId={centerId} centers={earnings} onCenterChange={onCenterChange} /><div className="tm-earnings-layout">
+      <section className="tm-records-panel"><div className="tm-list-toolbar"><h3>Earnings by center</h3><span className="tm-muted">Booked rates are preserved</span></div>{!selected.length ? <StudioEmpty icon={Wallet} title="Your work adds up.">Earnings appear as you complete lessons. Add your first managed center to begin.</StudioEmpty> : selected.map(c => <article className="tm-card tm-earnings-record" key={c._id}><div className="tm-row"><h3><Building2 size={17} />{c.name}</h3><span className="tm-tag">{c.archived ? 'Archived center' : 'Managed center'}</span></div>{(c.currentTotals || c.totals).map(t => <div className="tm-currency-block" key={t.currency}><span className="tm-eyebrow">{t.currency} · LESSON EARNINGS</span>{c.salaryPeriod && <div className="tm-salary-period"><strong>Current pay period</strong><p>{new Date(c.salaryPeriod.start).toLocaleDateString(undefined, { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" })} – {new Date(c.salaryPeriod.end).toLocaleDateString(undefined, { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" })} · Payday {new Date(c.salaryPeriod.payDate).toLocaleDateString(undefined, { timeZone: "UTC", day: "numeric", month: "short" })}</p></div>}<div className="tm-earnings-amounts"><div><span>Earned · {t.lessons || 0} classes</span><strong>{studioMoney(t.earned, t.currency)}</strong></div><div><span>Charges</span><strong>{studioMoney(t.chargesTotal || 0, t.currency)}</strong></div><div><span>After charges</span><strong>{studioMoney(t.net ?? t.earned, t.currency)}</strong></div><div><span>Received</span><strong>{studioMoney(t.received, t.currency)}</strong></div></div>{t.charges?.length > 0 && <details className="tm-salary-charge-details"><summary>View calendar-month charges</summary>{t.charges.map((charge, i) => <div className="tm-row" key={`${charge.month}-${i}`}><span>{charge.month} · {charge.name}{charge.kind === "percent" ? ` (${charge.value / 100}%)` : ""}</span><strong>{studioMoney(charge.amountMinor, t.currency)}</strong></div>)}</details>}<div className="tm-payment-meter" aria-hidden="true"><span style={{ width: `${t.earned ? Math.min(100, t.received / Math.max(1, t.net ?? t.earned) * 100) : 0}%` }} /></div><div className="tm-row tm-payment-balance"><span>{t.outstanding < 0 ? 'Advance received' : 'Outstanding'}</span><strong>{studioMoney(Math.abs(t.outstanding), t.currency)}</strong></div></div>)}{c.periodHistory?.length > 0 && <details><summary>Previous pay periods</summary>{c.periodHistory.map(p => <section key={p.start + p.currency} className="tm-currency-block"><strong>{p.start.slice(0, 10)} – {p.end.slice(0, 10)} · Payday {p.payDate.slice(0, 10)} · {p.currency}</strong><p>{p.lessons} classes · Earned {studioMoney(p.earned, p.currency)} · Charges {studioMoney(p.chargesTotal, p.currency)}</p><p>Final salary {studioMoney(p.net, p.currency)} · Received {studioMoney(p.received, p.currency)} · Balance {studioMoney(p.outstanding, p.currency)}</p></section>)}</details>}</article>)}</section>
     </div><TeacherEarningsHistory centerId={centerId} refreshKey={earnings} /></>;
 }
 

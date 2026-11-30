@@ -21,6 +21,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const RECORDINGS_DIR = path.join(__dirname, "../uploads/recordings");
 
 const AUTO_DELETE_DAYS = 30;
+const KEPT_RECORDING_DAYS = 183;
+const MAX_KEPT_CLASS_RECORDINGS = 5;
 
 const ALLOWED_VIDEO_TYPES = {
   "video/webm":      ".webm",
@@ -331,11 +333,11 @@ router.post("/upload", verifyToken, verifyTeacher, authorizeRecordingUpload, wra
       // A record whose file is gone is not a saved part — replace it with this upload
       if (existing) await existing.deleteOne();
       sibling = await Recording.findOne({ sessionId, teacherId }).sort({ partNumber: 1 })
-        .select("autoDeleteAt visibleToStudent");
+        .select("autoDeleteAt keepUntil visibleToStudent");
     }
     // Any earlier video from the same class sets the visibility for new ones
     const classmate = await Recording.findOne({ ...(groupClassId ? { groupClassId } : { bookingId }), teacherId }).sort({ createdAt: 1 })
-      .select("visibleToStudent");
+      .select("visibleToStudent keepUntil");
 
     const booking   = bookingId ? await getBooking(req.db).findById(bookingId).select("studentId") : null;
     const studentId = booking?.studentId || null; // group classes: shared with every enrolled student
@@ -346,6 +348,8 @@ router.post("/upload", verifyToken, verifyTeacher, authorizeRecordingUpload, wra
       autoDeleteAt = new Date();
       autoDeleteAt.setDate(autoDeleteAt.getDate() + AUTO_DELETE_DAYS);
     }
+    const keepUntil = sibling?.keepUntil || classmate?.keepUntil || null;
+    if (keepUntil && keepUntil > new Date()) autoDeleteAt = keepUntil;
 
     // multer-s3 sets req.file.key; multer disk sets req.file.filename
     const filename = req.file.key || req.file.filename;
@@ -359,6 +363,7 @@ router.post("/upload", verifyToken, verifyTeacher, authorizeRecordingUpload, wra
       fileSize: req.file.size || 0,
       mimeType: (req.file.mimetype || "video/webm").split(";")[0].trim(),
       autoDeleteAt,
+      keepUntil,
       visibleToStudent: classmate?.visibleToStudent || sibling?.visibleToStudent || false,
       ...(sessionId ? { sessionId, partNumber, startOffset } : {}),
     });
@@ -421,7 +426,7 @@ async function listRecordings(req, res, scope) {
 
   // Old clients (no ?page): everything, but never unbounded
   if (req.query.page === undefined) {
-    const recordings = await populateList(Recording.find(filter)).then(r => r.slice(0, LEGACY_MAX));
+    const recordings = await populateList(Recording.find(filter).select('+keepUntil')).then(r => r.slice(0, LEGACY_MAX));
     return res.json({ success: true, recordings });
   }
 
@@ -446,7 +451,7 @@ async function listRecordings(req, res, scope) {
         { groupClassId: { $in: keys.filter(k => k instanceof mongoose.Types.ObjectId) } },
         { sessionId: { $in: keys.filter(k => typeof k === "string") } },
         { _id: { $in: keys.filter(k => k instanceof mongoose.Types.ObjectId) } },
-      ] }] }))
+      ] }] }).select('+keepUntil'))
     : [];
   res.json({ success: true, recordings, pagination });
 }
@@ -531,6 +536,31 @@ router.patch("/:id/visibility", verifyToken, async (req, res) => {
   } catch (err) {
     serverError(res, undefined, err);
   }
+});
+
+// Keep or release an entire class recording (all split parts together).
+router.patch("/booking/:bookingId/keep", verifyToken, async (req, res) => {
+  try {
+    if (req.user.role !== 'teacher') return forbidden(res, 'Teachers only');
+    if (!mongoose.isValidObjectId(req.params.bookingId)) return badRequest(res, 'Invalid class recording');
+    if (typeof req.body?.keep !== 'boolean') return badRequest(res, 'Choose whether to keep this recording');
+    const Recording = getRecording(req.db), teacherId = req.user.id, classId = req.params.bookingId;
+    const filter = { teacherId, $or: [{ bookingId: classId }, { groupClassId: classId }], source: { $ne: 'external' }, autoDeleteAt: { $gt: new Date() } };
+    const parts = await Recording.find(filter).select('_id keepUntil autoDeleteAt sessionId bookingId groupClassId').lean();
+    if (!parts.length) return notFound(res, 'This class recording is no longer available to keep');
+    const classKey = p => String(p.bookingId || p.groupClassId);
+    const keptIds = await Recording.distinct('bookingId', { teacherId, source: { $ne: 'external' }, keepUntil: { $gt: new Date() }, bookingId: { $exists: true } });
+    const keptGroupIds = await Recording.distinct('groupClassId', { teacherId, source: { $ne: 'external' }, keepUntil: { $gt: new Date() }, groupClassId: { $exists: true } });
+    const kept = new Set([...keptIds, ...keptGroupIds].map(String));
+    if (req.body.keep && !kept.has(classKey(parts[0])) && kept.size >= MAX_KEPT_CLASS_RECORDINGS) {
+      return res.status(409).json({ success: false, message: 'You can keep up to 5 class recordings for six months. Remove Keep from another class first.' });
+    }
+    const keepUntil = req.body.keep ? new Date(Date.now() + KEPT_RECORDING_DAYS * 86400000) : null;
+    const autoDeleteAt = keepUntil || new Date(Date.now() + AUTO_DELETE_DAYS * 86400000);
+    const ids = parts.map(p => p._id);
+    await Recording.updateMany({ _id: { $in: ids }, teacherId }, { $set: { keepUntil, autoDeleteAt } });
+    res.json({ success: true, kept: req.body.keep, keepUntil, autoDeleteAt, sessionId: parts[0].sessionId || null });
+  } catch (err) { serverError(res, undefined, err); }
 });
 
 // GET /api/recordings/:id/stream — stream with range support

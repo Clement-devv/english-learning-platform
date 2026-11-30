@@ -55,6 +55,7 @@ export function groupRecordingSessions(recordings) {
       totalDuration:    parts.reduce((sum, p) => sum + (p.duration || 0), 0),
       totalSize:        parts.reduce((sum, p) => sum + (p.fileSize || 0), 0),
       visibleToStudent: parts.some(p => p.visibleToStudent),
+      keepUntil:        parts.reduce((latest, p) => !p.keepUntil ? latest : !latest || time(p.keepUntil) > time(latest) ? p.keepUntil : latest, null),
       hasExternal:      parts.some(p => p.source === "external"),
       createdAt:        first.createdAt,
       // When the class took place (falls back to when it was recorded)

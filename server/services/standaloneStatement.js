@@ -187,6 +187,7 @@ export async function buildStandaloneStatement(
     id: String(r._id),
     type,
     title: r.classTitle || r.title,
+    studentId: r.studentId?._id?.toString(),
     student: r.studentId
       ? [r.studentId.firstName, r.studentId.lastName].filter(Boolean).join(' ')
       : 'Group class',

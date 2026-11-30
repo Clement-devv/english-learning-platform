@@ -1,4 +1,4 @@
-import { localDateStr, safeTimeZone } from '../utils/dailyClassReport.js';
+import { localDateStr, localDayRange, safeTimeZone } from '../utils/dailyClassReport.js';
 import { withStandaloneFooter } from '../emails/standaloneFooter.js';
 import { usedClassCounts } from '../utils/standaloneClassCounts.js';
 import { standaloneMailRecipients } from '../utils/standaloneMailRecipients.js';
@@ -849,13 +849,21 @@ app.patch('/work/:id', handle(async (req, res) => {
   }
   result(res, work);
 }));
-// Pay periods end on the configured day (inclusive); 29–31 clamp to the
-// month's last day. UTC matches the workspace's existing salary charge periods.
-// Dates here represent local calendar days. The payday starts the next cycle.
+// UTC dates here represent workspace-local calendar days. End is exclusive.
 function salaryPeriod(salaryDay, day) {
   const date = new Date(day);
   const y = date.getUTCFullYear(), m = date.getUTCMonth();
   const boundary = month => new Date(Date.UTC(y, month, Math.min(salaryDay, new Date(Date.UTC(y, month + 1, 0)).getUTCDate())));
+  if (salaryDay >= 29) {
+    // Late-month paydays close their cycle after the entire local payday.
+    const closingMonth = date <= boundary(m) ? m : m + 1;
+    const payDate = boundary(closingMonth);
+    return {
+      start: new Date(+boundary(closingMonth - 1) + 86400000),
+      end: new Date(+payDate + 86400000),
+      payDate,
+    };
+  }
   const month = date >= boundary(m) ? m : m - 1;
   return { start: boundary(month), end: boundary(month + 1), payDate: boundary(month + 1) };
 }
@@ -883,9 +891,9 @@ async function standaloneEarnings(req) {
     const period = centerPeriod(c, today);
     const periods = new Map();
     function ledger(day, currency) {
-      const { start, end } = centerPeriod(c, day);
+      const { start, end, payDate } = centerPeriod(c, day);
       const key = start.toISOString() + currency;
-      if (!periods.has(key)) periods.set(key, { start, end: new Date(+end - 1), currency, lessons: 0, earned: 0, received: 0, chargesTotal: 0, charges: [] });
+      if (!periods.has(key)) periods.set(key, { start, payDate, end: new Date(+end - 1), currency, lessons: 0, earned: 0, received: 0, chargesTotal: 0, charges: [] });
       return periods.get(key);
     }
     const daily = [...bookingDays, ...groupDays].filter(r => String(r._id.center) === String(c._id)).sort((a,b) => a._id.day.localeCompare(b._id.day));
@@ -916,7 +924,7 @@ async function standaloneEarnings(req) {
       const { day, currency } = r._id;
       // A payment on the opening payday settles the period that just ended.
       const previousDay = new Date(Date.parse(day) - 86400000).toISOString().slice(0, 10);
-      const closingPayday = centerPeriod(c, previousDay).end.toISOString().slice(0, 10);
+      const closingPayday = centerPeriod(c, previousDay).payDate.toISOString().slice(0, 10);
       ledger(day === closingPayday ? previousDay : day, currency).received += r.received;
     }
     for (const currency of new Set([c.currency, ...rows.map(r => r._id.currency)])) ledger(today, currency);
@@ -948,8 +956,8 @@ app.get(['/earnings/statement', '/earnings/statement.pdf'], handle(async (req, r
   const report = await buildStandaloneStatement(req.db, { teacherId: req.user.id, teacherName: [teacher.firstName, teacher.lastName].filter(Boolean).join(' '), timezone: teacher.timezone || req.teacherWorkspace.timezone, from: req.query.from, to: req.query.to, centerId: req.query.centerId });
   res.set('Cache-Control', 'private, no-store');
   if (!req.path.endsWith('.pdf')) return result(res, report);
-  const pdf = await renderStandaloneStatementPdf(report);
-  res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="clemify-earnings-${report.from}-${report.to}.pdf"` });
+  const pdf = await renderStandaloneStatementPdf(report, { byStudent: req.query.groupBy === 'student' });
+  res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="E.G.O-earnings-${report.from}-${report.to}.pdf"` });
   res.send(pdf);
 }));
 app.get('/earnings/history', handle(async (req, res) => {
@@ -968,7 +976,11 @@ app.get('/earnings/history', handle(async (req, res) => {
   result(res, { entries: entries.slice((page - 1) * limit, page * limit), page, totalPages: Math.max(1, Math.ceil((bc + gc + rc) / limit)), total: bc + gc + rc });
 }));
 app.post('/receipts', handle(async (req, res) => {
-  const c = await getCenter(req, req.body.centerId, false), receivedAt = new Date(req.body.receivedAt);
+  const c = await getCenter(req, req.body.centerId, false);
+  const date = req.body.receivedAt;
+  const receivedAt = /^\d{4}-\d{2}-\d{2}$/.test(date)
+    ? localDayRange(date, safeTimeZone(req.center?.timezone || req.teacherWorkspace?.timezone)).start
+    : new Date(date);
   if (isNaN(receivedAt)) throw fail('Invalid payment date.');
   result(res, await teacherModeModels(req.db).TeacherReceipt.create({ centerId: c._id, currency: c.currency, amountMinor: integer(req.body.amountMinor, 1), receivedAt, note: req.body.note ? text(req.body.note, 1000) : '' }));
 }));

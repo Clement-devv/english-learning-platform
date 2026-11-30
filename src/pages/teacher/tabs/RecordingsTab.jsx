@@ -5,7 +5,7 @@
 //                      parts shows Part 1, "…" reveals the remaining parts
 //   3. Video player  — plays the parts back-to-back + toggle/download/delete
 import { useState, useEffect, useMemo } from "react";
-import { Trash2, Eye, EyeOff, Play, X, Clock, Calendar, Video, Download, ChevronRight, ArrowLeft, Search, ChevronDown, ChevronUp, Link2, ExternalLink, Pencil } from "lucide-react";
+import { Trash2, Eye, EyeOff, Play, X, Clock, Calendar, Video, Download, ChevronRight, ArrowLeft, Search, ChevronDown, ChevronUp, Link2, ExternalLink, Pencil, Bookmark, BookmarkCheck } from "lucide-react";
 import api from "../../../api";
 import { useOnDataChanged } from "../../../hooks/useLiveData";
 import { groupRecordingSessions, groupByDay, partLabel, isExternal, linkSource, openExternal } from "../../../utils/recordingSessions.js";
@@ -163,6 +163,20 @@ export default function RecordingsTab({ isDarkMode, studio = false, onVisibility
       onVisibilityChange?.();
       showToast(visibleToStudent ? "Visible to student ✓" : "Hidden from student");
     } catch { showToast("Failed to update visibility"); }
+  };
+
+  const toggleKeep = async (session) => {
+    if (!session.bookingId) return showToast('This recording cannot be kept');
+    const keep = !session.keepUntil || new Date(session.keepUntil) <= new Date();
+    try {
+      const { data } = await api.patch(`/recordings/booking/${session.bookingId}/keep`, { keep });
+      const ids = new Set(session.parts.map(p => p._id));
+      setRecordings(prev => prev.map(r => ids.has(r._id) ? { ...r, keepUntil: data.keepUntil, autoDeleteAt: data.autoDeleteAt } : r));
+      reloadAll();
+      showToast(keep ? 'Kept for six months ✓' : 'Keep removed; expires in 30 days');
+    } catch (error) {
+      showToast(error.response?.data?.message || 'Could not update recording retention');
+    }
   };
 
   // ── Delete a whole class (all parts) ──────────────────────────────────────
@@ -360,6 +374,7 @@ export default function RecordingsTab({ isDarkMode, studio = false, onVisibility
                 const total  = session.parts.length;
                 const isOpen = expanded.has(session.key);
                 const days   = daysUntilDelete(rec.autoDeleteAt);
+                const isKept = session.keepUntil && new Date(session.keepUntil) > new Date();
                 const expiringSoon = days !== null && days <= 7;
                 const classTime = new Date(session.classDate).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
                 return (
@@ -401,6 +416,7 @@ export default function RecordingsTab({ isDarkMode, studio = false, onVisibility
                               ⏳ Deletes in {days}d
                             </span>
                           )}
+                          {isKept && <span style={{ fontSize: "11px", fontWeight: 800, padding: "2px 8px", borderRadius: "20px", background: "rgba(61,105,83,0.12)", color: "#3d6953" }}>Kept until {new Date(session.keepUntil).toLocaleDateString()}</span>}
                         </div>
                         {total === 1 && isExternal(rec) && (
                           <p style={{ margin: "5px 0 0", fontSize: "12px", color: col.muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -411,6 +427,10 @@ export default function RecordingsTab({ isDarkMode, studio = false, onVisibility
 
                       {/* Actions */}
                       <div style={{ display: "flex", gap: "6px", flexShrink: 0, alignItems: "center" }}>
+                        {!session.hasExternal && session.bookingId && <button onClick={() => toggleKeep(session)} title={isKept ? "Remove Keep; return to 30-day expiry" : "Keep this class recording for six months"}
+                          style={{ padding: "8px", borderRadius: "10px", border: `1px solid ${isKept ? '#3d6953' : col.border}`, background: isKept ? "rgba(61,105,83,0.1)" : "none", color: isKept ? "#3d6953" : col.text, cursor: "pointer" }}>
+                          {isKept ? <BookmarkCheck size={15} /> : <Bookmark size={15} />}
+                        </button>}
                         {session.bookingId && (
                           <button onClick={() => setParentLink(session)} title="Parent link — share this class video with the family"
                             style={{ padding: "8px", borderRadius: "10px", border: `1px solid ${col.border}`, background: "none", color: col.text, cursor: "pointer" }}>

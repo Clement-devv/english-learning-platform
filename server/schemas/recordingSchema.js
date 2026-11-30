@@ -19,6 +19,7 @@ export const recordingSchema = new mongoose.Schema({
   mimeType:         { type: String, default: 'video/webm' },
   visibleToStudent: { type: Boolean, default: false },
   autoDeleteAt:     { type: Date },
+  keepUntil:        { type: Date, default: null, select: false },
   // Split recording: a class is saved as consecutive parts (e.g. every 8 min)
   // that share one sessionId. Older single-file recordings have no sessionId.
   sessionId:        { type: String },

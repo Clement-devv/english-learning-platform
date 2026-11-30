@@ -112,6 +112,17 @@ describe('group class recordings', () => {
     expect(list.body.recordings.every(r => r.groupClassId)).toBe(true)
   })
 
+  it('lets the class teacher keep a whole recording for six months and rejects other teachers', async () => {
+    const rec = await Recording.findOne({ groupClassId: gc._id });
+    expect((await otherTeacherApi.patch(`/recordings/booking/${gc._id}/keep`, { keep: true })).status).toBe(404);
+    const response = await teacherApi.patch(`/recordings/booking/${gc._id}/keep`, { keep: true });
+    expect(response.status).toBe(200);
+    expect(new Date(response.body.keepUntil).getTime() - Date.now()).toBeGreaterThan(182 * 86400e3);
+    expect(await Recording.findById(rec._id).select('+keepUntil').lean()).toMatchObject({ keepUntil: expect.any(Date), autoDeleteAt: expect.any(Date) });
+    expect((await teacherApi.patch(`/recordings/booking/${gc._id}/keep`, { keep: false })).status).toBe(200);
+    expect(await Recording.findById(rec._id).select('+keepUntil').lean()).toMatchObject({ keepUntil: null });
+  })
+
   it('a Meet / Zoom recording link can be saved for the group class', async () => {
     expect((await otherTeacherApi.post('/recordings/external', { groupClassId: gc._id, url: 'https://zoom.us/rec/abc' })).status).toBe(404)
     const res = await teacherApi.post('/recordings/external', { groupClassId: gc._id, url: 'https://zoom.us/rec/abc' })

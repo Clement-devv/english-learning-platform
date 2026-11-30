@@ -6,7 +6,7 @@ export const statementMoney = (amount, currency) => {
     .maximumFractionDigits;
   return `${currency} ${(amount / 10 ** digits).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 };
-export function renderStandaloneStatementPdf(report, { daily = false } = {}) {
+export function renderStandaloneStatementPdf(report, { daily = false, byStudent = false } = {}) {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: 'A4', margin: 40, bufferPages: true });
     doc.registerFont(
@@ -32,13 +32,13 @@ export function renderStandaloneStatementPdf(report, { daily = false } = {}) {
       doc
         .font('Bold')
         .fontSize(10)
-        .fillColor('#28564b')
-        .text('CLEMIFY / TEACHER STATEMENT', 40, 30, { width, lineBreak: false });
+        .fillColor('#304e70')
+        .text('E.G.O / TEACHER STATEMENT', 40, 30, { width, lineBreak: false });
     };
     const ensure = (h) => {
       if (y + h > bottom) newPage();
     };
-    const text = (value, { size = 10, bold = false, color = '#233b36', gap = 10 } = {}) => {
+    const text = (value, { size = 10, bold = false, color = '#29394a', gap = 5 } = {}) => {
       // The compact bold font lacks Vietnamese glyphs; use the full font for those labels.
       const font = bold && !/[^\u0000-\u00ff]/.test(String(value)) ? 'Bold' : 'Regular';
       doc.font(font).fontSize(size);
@@ -47,16 +47,17 @@ export function renderStandaloneStatementPdf(report, { daily = false } = {}) {
       doc.font(font).fontSize(size).fillColor(color).text(String(value), 40, y, { width });
       y += h + gap;
     };
-    doc.rect(0, 0, 596, 100).fill('#183f37');
+    doc.rect(0, 0, 596, 100).fill('#20344c');
     doc
-      .fillColor('#d1eadf')
+      .fillColor('#efcf97')
       .font('Bold')
       .fontSize(10)
-      .text('CLEMIFY  /  THE TEACHER STUDIO', 40, 24);
+      .text('E.G.O  /  THE TEACHER STUDIO', 40, 24);
     doc
       .fillColor('white')
-      .fontSize(23)
-      .text(daily ? 'Your daily teaching summary' : 'Earnings statement', 40, 48);
+      .font('Times-Bold')
+      .fontSize(28)
+      .text(daily ? 'Your daily teaching summary' : byStudent ? 'Monthly salary by student' : 'Earnings statement', 40, 48);
     text(report.teacherName || 'Independent teacher', { size: 16, bold: true });
     text(
       report.centers.length === 1
@@ -64,54 +65,67 @@ export function renderStandaloneStatementPdf(report, { daily = false } = {}) {
         : 'All centers - separate center accounts',
       { bold: true }
     );
-    text(`${report.from} to ${report.to}  |  ${report.timezone}`, { color: '#526760' });
+    text(`${report.from} to ${report.to}  ---`, { color: '#526273' });
     text('Completed classes', { size: 14, bold: true, gap: 12 });
     const cols = [
-      { label: 'Completed / class', w: 213 },
-      { label: 'Minutes', w: 47 },
-      { label: 'Gross', w: 85 },
-      { label: 'Charges', w: 85 },
-      { label: 'Net', w: 85 },
+      { label: 'Completed', w: 116 },
+      { label: 'Class', w: 230 },
+      { label: 'Minutes', w: 55 },
+      { label: 'Class earnings', w: 114 },
     ];
     const header = () => {
       ensure(26);
-      doc.rect(40, y, width, 24).fill('#e5eee9');
+      doc.rect(40, y, width, 24).fill('#edf0f5');
       let x = 40;
       for (const c of cols) {
         doc
           .font('Bold')
           .fontSize(9)
-          .fillColor('#183f37')
+          .fillColor('#20344c')
           .text(c.label, x + 5, y + 7, { width: c.w - 10 });
         x += c.w;
       }
       y += 26;
     };
-    header();
+    if (!byStudent) header();
     if (!report.entries.length) text('No completed classes in this date range.');
     const sortedEntries = [...report.entries].sort(
       (a, b) =>
         centerName(a.centerId).localeCompare(centerName(b.centerId)) ||
         String(a.centerId).localeCompare(String(b.centerId)) ||
+        (byStudent && (a.student.localeCompare(b.student) || String(a.studentId || '').localeCompare(String(b.studentId || '')))) ||
         +new Date(a.date) - +new Date(b.date)
     );
+    const keyOf = row => JSON.stringify([row.centerId, row.studentId || row.student]);
+    const counts = new Map();
+    if (byStudent) for (const row of sortedEntries) {
+      const key = keyOf(row);
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    let previousGroup;
     for (const row of sortedEntries) {
+      if (byStudent && previousGroup !== keyOf(row)) {
+        previousGroup = keyOf(row);
+        const count = counts.get(previousGroup);
+        ensure(115);
+        text(`${row.student} · ${centerName(row.centerId)} · ${count} completed ${count === 1 ? 'class' : 'classes'}`, { bold: true });
+        header();
+      }
       const date = new Intl.DateTimeFormat('en-GB', {
         timeZone: report.timezone,
         dateStyle: 'medium',
         timeStyle: 'short',
       }).format(new Date(row.date));
-      const label = `${date}\n${row.title}\n${row.student} | ${centerName(row.centerId)}`;
+      const label = byStudent ? row.title : `${row.title}\n${row.student} · ${centerName(row.centerId)}`;
       const values = [
+        date,
         label,
         String(row.duration),
         statementMoney(row.amountMinor, row.currency),
-        statementMoney(row.chargesMinor, row.currency),
-        statementMoney(row.netMinor, row.currency),
       ];
       doc.font('Regular').fontSize(9);
       const height =
-        Math.max(...values.map((v, i) => doc.heightOfString(v, { width: cols[i].w - 10 }))) + 16;
+        Math.max(...values.map((v, i) => doc.heightOfString(v, { width: cols[i].w - 10 }))) + 10;
       if (y + height > bottom) {
         newPage();
         header();
@@ -121,57 +135,50 @@ export function renderStandaloneStatementPdf(report, { daily = false } = {}) {
         doc
           .font('Regular')
           .fontSize(9)
-          .fillColor('#233b36')
+          .fillColor('#29394a')
           .text(v, x + 5, y + 6, { width: cols[i].w - 10 });
         x += cols[i].w;
       });
       y += height;
       doc.moveTo(40, y).lineTo(555, y).strokeColor('#dce5df').stroke();
     }
-    y += 16;
-    text('Calculated charges', { size: 14, bold: true });
-    if (!report.charges.length) text('No charges apply.');
-    for (const charge of report.charges)
-      text(
-        `${charge.month} | ${centerName(charge.centerId)} | ${charge.name}${charge.kind === 'percent' ? ` (${charge.value / 100}%)` : ''}: ${statementMoney(charge.amountMinor, charge.currency)}`
-      );
-    text(
-      "Charges follow UTC calendar months. Monthly charges are allocated by each class's share of gross earnings (equally if gross is zero). Partial-month figures can change until the month closes.",
-      { size: 8, color: '#526760' }
-    );
+    y += 4;
     y += 6;
-    text('Payments received in this period', { size: 14, bold: true });
-    if (!report.payments.length) text('No payments recorded in this date range.');
+    if (report.payments.length) text('Payments received in this period', { size: 14, bold: true });
+
     for (const payment of report.payments)
       text(
         `${new Intl.DateTimeFormat('en-GB', { timeZone: report.timezone, dateStyle: 'medium' }).format(new Date(payment.receivedAt))} | ${centerName(payment.centerId)} | ${payment.note || 'Payment received'}: ${statementMoney(payment.amountMinor, payment.currency)}`
       );
-    text(
+    if (report.payments.length) text(
       'Receipts are recorded by center, not linked to individual classes. The period balance below is net earnings less receipts dated in this period; it is not an all-time account balance.',
-      { size: 8, color: '#526760' }
+      { size: 8, color: '#526273' }
     );
     y += 8;
     for (const total of report.totals) {
-      ensure(200);
-      const cardTop = y;
-      doc.rect(40, y, width, 190).fill('#edf4ef');
-      y += 12;
-      text(total.centerName || centerName(total.centerId), { size: 12, bold: true });
-      text(`${total.currency} SALARY TOTALS  /  ${total.lessons} completed classes`, {
-        bold: true,
-        size: 11,
+      const charges = report.charges.filter(charge =>
+        String(charge.centerId) === String(total.centerId) && charge.currency === total.currency
+      );
+      for (const charge of charges) {
+        text(`${charge.month} · ${charge.name}    ${statementMoney(charge.amountMinor, charge.currency)}`, { gap: 5 });
+      }
+      const lines = [
+        [`${total.centerName || centerName(total.centerId)} · ${total.lessons} completed classes`, 11],
+        [`Gross salary: ${statementMoney(total.gross, total.currency)}    Charges: ${statementMoney(total.charges, total.currency)}`, 9],
+        [`Final salary: ${statementMoney(total.net, total.currency)}`, 14],
+        [`Received: ${statementMoney(total.received, total.currency)}    ${total.outstanding < 0 ? "Receipts above net" : "Outstanding"}: ${statementMoney(Math.abs(total.outstanding), total.currency)}`, 9],
+      ];
+      const inner = { width: width - 20 };
+      const heights = lines.map(([label, size]) => doc.font('Regular').fontSize(size).heightOfString(label, inner));
+      const height = heights.reduce((sum, h) => sum + h + 3, 13);
+      ensure(height);
+      doc.rect(40, y, width, height).fill('#fbf2e3');
+      y += 7;
+      lines.forEach(([label, size], i) => {
+        doc.font('Regular').fontSize(size).fillColor('#20344c').text(label, 50, y, inner);
+        y += heights[i] + 3;
       });
-      text(
-        `Gross salary: ${statementMoney(total.gross, total.currency)}    Charges: ${statementMoney(total.charges, total.currency)}`,
-        { size: 10 }
-      );
-      text(`FINAL SALARY: ${statementMoney(total.net, total.currency)}`, { bold: true, size: 17 });
-      text(`Payments received: ${statementMoney(total.received, total.currency)}`, { size: 10 });
-      text(
-        `${total.outstanding < 0 ? 'Receipts exceed period net' : 'Outstanding for period'}: ${statementMoney(Math.abs(total.outstanding), total.currency)}`,
-        { bold: true, size: 10 }
-      );
-      y = Math.max(y + 14, cardTop + 202);
+      y += 12;
     }
     const range = doc.bufferedPageRange();
     for (let i = range.start; i < range.start + range.count; i++) {
@@ -181,7 +188,7 @@ export function renderStandaloneStatementPdf(report, { daily = false } = {}) {
         .fontSize(8)
         .fillColor('#65796f')
         .text(
-          `Clemify | Generated ${new Date(report.generatedAt).toISOString().slice(0, 10)}`,
+          `E.G.O | Generated ${new Date(report.generatedAt).toISOString().slice(0, 10)}`,
           40,
           802,
           { lineBreak: false }
