@@ -6,7 +6,7 @@ const fixtures = vi.hoisted(() => ({
   students: [{ _id: 's1', firstName: 'Linh', managedCenterId: 'c1', active: true, classCredits: 0 }, { _id: 's2', firstName: 'Kai', managedCenterId: 'c2', active: true, classCredits: 0 }],
   links: [],
 }));
-vi.mock('../../api', () => ({ default: { get: vi.fn(async url => ({ data: { data: url === '/managed-centers' ? fixtures.centers : url === '/managed-students' ? fixtures.students : url === '/parent-links' ? fixtures.links : [], ...(url === '/parent-links' ? { pagination: { page: 1, total: fixtures.links.length, totalPages: 1 } } : {}) } })), post: vi.fn(), patch: vi.fn(), put: vi.fn() } }));
+vi.mock('../../api', () => ({ default: { get: vi.fn(async url => ({ data: { data: url === '/managed-centers' ? fixtures.centers : url === '/managed-students' ? fixtures.students : url === '/parent-links' ? fixtures.links : [], ...(url === '/parent-links' ? { pagination: { page: 1, total: fixtures.links.length, totalPages: 1 } } : {}) } })), post: vi.fn(), patch: vi.fn().mockResolvedValue({ data: {} }), put: vi.fn() } }));
 vi.mock('../../utils/teacherMode', () => ({ teacherModeKey: () => 'tw-synthetic' }));
 vi.mock('../../context/AuthContext', () => ({ useAuth: () => ({ user: { _id: 't1', firstName: 'Amara' }, logout: vi.fn(), login: vi.fn(), setUser: vi.fn() }) }));
 vi.mock('./client', () => ({ modeBase: '/api/teacher-mode', default: { post: vi.fn() } }));
@@ -26,6 +26,10 @@ describe('standalone teacher workspace', () => {
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Teacher workspace' })).getByRole('button', { name: 'Students', exact: true }));
     const linh = (await screen.findByRole('heading', { name: 'Linh' }, { timeout: 10000 })).closest('article');
     const kai = screen.getByRole('heading', { name: 'Kai' }).closest('article');
+    fireEvent.click(within(linh).getByRole('button', { name: 'Edit student name for Linh' }));
+    fireEvent.change(within(linh).getByLabelText('Student name'), { target: { value: ' Linh Anh ' } });
+    fireEvent.click(within(linh).getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/managed-students/s1', { name: 'Linh Anh' }));
     expect(within(linh).getByText('Sunrise English')).toBeInTheDocument();
     expect(within(kai).getByText('River School')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Create parent link', exact: true })).not.toBeInTheDocument();

@@ -484,3 +484,45 @@
   .tm-material-reminder { animation:tm-material-pulse 2.8s ease-in-out infinite; }
   @keyframes tm-material-pulse { 50% { background:#b24a20; box-shadow:0 0 0 3px #cb74374d; } }
 }
+
+/* Use the workspace palette on both announcement and sponsored cards. */
+.tm .tm-overview-board {
+  --a-accent: var(--tm-accent);
+  --a-accent-ink: var(--tm-accent);
+  --a-line: var(--tm-line);
+  --a-surface: var(--tm-card);
+}
+.tm-overview-board .fb-back {
+  border-color: var(--tm-line);
+  background: linear-gradient(115deg, var(--tm-soft), var(--tm-card));
+  color: var(--tm-ink);
+}
+.tm-overview-board .fb-back .fb-label {
+  color: var(--tm-accent);
+  background: var(--tm-soft);
+}
+.tm-overview-board .fb-back .fb-cta,
+.tm-overview-board .fb-hint--call {
+  background: var(--tm-accent);
+  color: var(--tm-card);
+}
+.tm-overview-board .fb-back--image,
+.tm-overview-board .fb-back--image .fb-title,
+.tm-overview-board .fb-back--image .fb-body { color: white; }
+
+.tm .tm-stat button.tm-period-toggle {
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  color: var(--tm-muted);
+  background: transparent;
+  box-shadow: none;
+}
+
+.tm-student-record > .tm-text-button {
+  align-self: flex-start;
+  justify-self: start;
+  width: fit-content;
+}

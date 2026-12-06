@@ -30,6 +30,7 @@ const boardMessageSchema = new mongoose.Schema({
   // Who sees it. allCenters → every active center. people lists only apply when exactly
   // one center is chosen (picking individuals across centers makes no sense).
   target: {
+    standalone: { type: Boolean, default: false },
     allCenters: { type: Boolean, default: true },
     centerIds:  [{ type: mongoose.Schema.Types.ObjectId, ref: 'Center' }],
     roles:      { type: [{ type: String, enum: ROLES }], default: ['admin', 'teacher', 'student'] },

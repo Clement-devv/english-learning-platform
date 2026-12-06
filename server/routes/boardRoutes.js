@@ -58,14 +58,15 @@ function readMessage(b) {
   if (!showOnLogin && !showOnClick) return { error: 'Choose when it shows: on sign-in, on tap, or both' };
 
   const t = b.target || {};
-  const roles = [...new Set((Array.isArray(t.roles) ? t.roles : []).filter((r) => BOARD_ROLES.includes(r)))];
+  const standalone = t.standalone === true;
+  const roles = standalone ? ["teacher"] : [...new Set((Array.isArray(t.roles) ? t.roles : []).filter((r) => BOARD_ROLES.includes(r)))];
   if (!roles.length) return { error: 'Choose who sees it: admins, teachers and/or students' };
-  const allCenters = t.allCenters !== false;
-  const centerIds = allCenters ? [] : ids(t.centerIds, 200);
-  if (!allCenters && !centerIds.length) return { error: 'Choose at least one center' };
+  const allCenters = !standalone && t.allCenters !== false;
+  const centerIds = allCenters || standalone ? [] : ids(t.centerIds, 200);
+  if (!standalone && !allCenters && !centerIds.length) return { error: 'Choose at least one center' };
   // Individual people only make sense inside a single center
   const single = !allCenters && centerIds.length === 1;
-  const allTeachers = !single || t.allTeachers !== false;
+  const allTeachers = (!standalone && !single) || t.allTeachers !== false;
   const allStudents = !single || t.allStudents !== false;
   const teacherIds = allTeachers ? [] : ids(t.teacherIds);
   const studentIds = allStudents ? [] : ids(t.studentIds);
@@ -79,7 +80,7 @@ function readMessage(b) {
       ctaLabel: ctaUrl ? (str(b.ctaLabel, 30) || 'Learn more') : '', ctaUrl,
       durationSec: duration, showOnLogin, showOnClick,
       active: b.active !== false, startsAt, endsAt,
-      target: { allCenters, centerIds, roles, allTeachers, teacherIds, allStudents, studentIds },
+      target: { standalone, allCenters, centerIds, roles, allTeachers, teacherIds, allStudents, studentIds },
     },
   };
 }
@@ -207,6 +208,7 @@ export const boardFilterFor = ({ centerId, role, userId, now = new Date() }) => 
       : {};
   return {
     active: true,
+    'target.standalone': { $ne: true },
     'target.roles': role,
     $and: [
       { $or: [{ startsAt: null }, { startsAt: { $lte: now } }] },
@@ -218,11 +220,20 @@ export const boardFilterFor = ({ centerId, role, userId, now = new Date() }) => 
 };
 
 // GET /board — messages for the signed-in admin / teacher / student
-centerBoardRoutes.get('/', async (req, res) => {
+export const standaloneBoardRoutes = express.Router();
+centerBoardRoutes.use(standaloneBoardRoutes);
+const audienceFilter = req => req.teacherWorkspace
+  ? { active: true, "target.standalone": true, $and: [
+      { $or: [{ startsAt: null }, { startsAt: { $lte: new Date() } }] },
+      { $or: [{ endsAt: null }, { endsAt: { $gt: new Date() } }] },
+      { $or: [{ "target.allTeachers": true }, { "target.teacherIds": String(req.user.id) }] },
+    ] }
+  : boardFilterFor({ centerId: req.center._id, role: req.user.role, userId: String(req.user.id) });
+standaloneBoardRoutes.get('/', async (req, res) => {
   try {
     const role = req.user?.role;
     if (!BOARD_ROLES.includes(role)) return res.json({ success: true, data: [] });
-    const items = await BoardMessage.find(boardFilterFor({ centerId: req.center._id, role, userId: String(req.user.id) }))
+    const items = await BoardMessage.find(audienceFilter(req))
       .select('kind title body imageUrl mobileImageUrl layout ctaLabel ctaUrl durationSec showOnLogin showOnClick updatedAt')
       .sort({ createdAt: -1 }).limit(10).lean();
     res.json({ success: true, data: items });
@@ -235,8 +246,8 @@ centerBoardRoutes.get('/', async (req, res) => {
 // POST /board/:id/seen | /board/:id/click — simple counters for the super admin
 const bump = (field) => async (req, res) => {
   if (!isId(req.params.id)) return badRequest(res, 'Invalid message');
-  BoardMessage.updateOne({ _id: req.params.id }, { $inc: { [field]: 1 } }).catch(() => {});
+  BoardMessage.updateOne({ _id: req.params.id, ...audienceFilter(req) }, { $inc: { [field]: 1 } }).catch(() => {});
   res.json({ success: true });
 };
-centerBoardRoutes.post('/:id/seen', bump('views'));
-centerBoardRoutes.post('/:id/click', bump('clicks'));
+standaloneBoardRoutes.post('/:id/seen', bump('views'));
+standaloneBoardRoutes.post('/:id/click', bump('clicks'));

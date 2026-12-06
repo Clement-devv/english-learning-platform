@@ -170,6 +170,10 @@ export default function SuperAdminDashboard() {
   const [broadcastMessage, setBroadcastMessage] = useState('');
   const [broadcasting,     setBroadcasting]     = useState(false);
   const [broadcastResult,  setBroadcastResult]  = useState(null);
+  const [broadcastAudience, setBroadcastAudience] = useState('centers');
+  const [broadcastTemplate, setBroadcastTemplate] = useState('classic');
+  const [broadcastOptions, setBroadcastOptions] = useState(null);
+  const [broadcastError, setBroadcastError] = useState('');
   const [broadcastTarget,  setBroadcastTarget]  = useState('all'); // 'all' | center _id
 
   // ── AI Chat Credits ───────────────────────────────────────────────────────
@@ -1074,7 +1078,9 @@ export default function SuperAdminDashboard() {
     setBroadcastResult(null);
     try {
       const body = { subject: broadcastSubject, message: broadcastMessage };
-      if (broadcastTarget !== 'all') body.centerId = broadcastTarget;
+      body.audience = broadcastAudience;
+      body.template = broadcastTemplate;
+      if (broadcastTarget !== 'all') body[broadcastAudience === 'teachers' ? 'teacherId' : 'centerId'] = broadcastTarget;
       const res  = await fetch(`${API_BASE}/super-admin/broadcast`, {
         method: 'POST',
         headers: { ...authHeaders, 'Content-Type': 'application/json' },
@@ -1138,7 +1144,22 @@ export default function SuperAdminDashboard() {
   };
   const go = (key) => { setTab(key); setSidebarOpen(false); window.scrollTo({ top: 0 }); };
   const openCenterManage = (c) => { setOpenCenter({ id: c._id, n: Date.now() }); go('centers'); };
-  const openBroadcast = () => { setBroadcastModal(true); setBroadcastSubject(''); setBroadcastMessage(''); setBroadcastResult(null); setBroadcastTarget('all'); };
+  const openBroadcast = async () => {
+    setBroadcastModal(true);
+    setBroadcastSubject('');
+    setBroadcastMessage('');
+    setBroadcastResult(null);
+    setBroadcastAudience('centers');
+    setBroadcastTarget('all');
+    setBroadcastTemplate('classic');
+    setBroadcastOptions(null);
+    setBroadcastError('');
+    try {
+      const response = await fetch(`${API_BASE}/super-admin/broadcast/options`, { headers: authHeaders });
+      if (!response.ok) throw new Error();
+      setBroadcastOptions(await response.json());
+    } catch { setBroadcastError('Could not load announcement options. Close and reopen to retry.'); }
+  };
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '');
   const initialsOf = (a, b) => `${(a || '?')[0]}${(b || '')[0] || ''}`.toUpperCase();
 
@@ -1194,8 +1215,8 @@ export default function SuperAdminDashboard() {
             <h1>{current.label}</h1>
             <p>{error ? <span style={{ color: '#dc2626' }}>{error}</span> : current.desc}</p>
           </div>
-          <button type="button" className="sa2-btn" onClick={openBroadcast} title="Email all or one center">
-            <Send size={15} /><span className="sa2-btn-label">Email centers</span>
+          <button type="button" className="sa2-btn" onClick={openBroadcast} title="Email centers or standalone teachers">
+            <Send size={15} /><span className="sa2-btn-label">Email announcements</span>
           </button>
           <button type="button" className="sa2-btn sa2-btn--primary" onClick={() => setShowModal(true)}>
             <Plus size={16} /><span className="sa2-btn-label">Create center</span>
@@ -1208,7 +1229,7 @@ export default function SuperAdminDashboard() {
           pages={TABS}
           actions={[
             { key: 'create', label: 'Create a center', icon: Plus, run: () => setShowModal(true) },
-            { key: 'email', label: 'Email centers', icon: Send, run: openBroadcast },
+            { key: 'email', label: 'Email announcements', icon: Send, run: openBroadcast },
             { key: 'board', label: 'New board message', icon: Megaphone, run: () => go('board') },
             { key: 'theme', label: darkMode ? 'Switch to light mode' : 'Switch to dark mode', icon: darkMode ? Sun : Moon, run: () => setDarkMode(d => !d) },
           ]}
@@ -1766,12 +1787,12 @@ export default function SuperAdminDashboard() {
       {/* ── Broadcast Email Modal ── */}
       {broadcastModal && (() => {
         const activeCenters  = centers.filter(c => c.status === 'active');
-        const selectedCenter = activeCenters.find(c => c._id === broadcastTarget);
-        const recipientLabel = broadcastTarget === 'all'
-          ? `all ${activeCenters.length} active centers`
-          : selectedCenter ? `${selectedCenter.centerName} only` : 'select a center below';
-        const canSend = broadcastSubject.trim() && broadcastMessage.trim() &&
-          (broadcastTarget === 'all' || !!selectedCenter);
+        const teachers = broadcastAudience === 'teachers';
+        const people = teachers ? broadcastOptions?.teachers || [] : activeCenters.map(c => ({ _id: c._id, name: c.centerName, email: c.adminEmail }));
+        const selected = people.find(person => person._id === broadcastTarget);
+        const recipientLabel = broadcastTarget === 'all' ? `all ${people.length} active ${teachers ? 'standalone teachers' : 'centers'}` : selected?.name;
+        const canSend = broadcastOptions && recipientLabel && people.length && broadcastSubject.trim() && broadcastMessage.trim();
+        const theme = broadcastOptions?.themes[broadcastTemplate];
         return (
           <div style={s.overlay} onClick={e => e.target === e.currentTarget && !broadcasting && setBroadcastModal(false)}>
             <div style={{ ...s.modal, maxWidth: 520 }}>
@@ -1791,63 +1812,33 @@ export default function SuperAdminDashboard() {
                     <p style={{ margin: 0, fontSize: 13, color: '#6b7280' }}>
                       {broadcastResult.sent} email{broadcastResult.sent !== 1 ? 's' : ''} sent
                       {broadcastResult.failed > 0 && `, ${broadcastResult.failed} failed`}
-                      {' '}(of {broadcastResult.total} center{broadcastResult.total !== 1 ? 's' : ''})
+                      {' '}(of {broadcastResult.total} recipient{broadcastResult.total !== 1 ? 's' : ''})
                     </p>
                     <button onClick={() => setBroadcastModal(false)} style={{ ...s.submitBtn, marginTop: 22 }}>Done</button>
                   </div>
                 ) : (
                   <>
-                    {/* ── Target selector ── */}
-                    <p style={{ margin: '0 0 8px', fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.07em' }}>Send To</p>
-                    <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-                      {[
-                        { key: 'all',      label: '📢 All Centers',      desc: `${activeCenters.length} active` },
-                        { key: 'specific', label: '🏫 Specific Center',  desc: 'Choose one below' },
-                      ].map(opt => {
-                        const active = broadcastTarget === 'all' ? opt.key === 'all' : opt.key === 'specific';
-                        return (
-                          <button
-                            key={opt.key}
-                            onClick={() => setBroadcastTarget(opt.key === 'all' ? 'all' : '')}
-                            disabled={broadcasting}
-                            style={{
-                              flex: 1, padding: '10px 12px', borderRadius: 10, cursor: 'pointer',
-                              textAlign: 'left', fontFamily: 'inherit',
-                              border: active ? '2px solid #0ea5e9' : `1px solid ${s.input.border}`,
-                              background: active ? 'rgba(14,165,233,0.1)' : s.input.background,
-                              transition: 'all 0.15s',
-                            }}
-                          >
-                            <div style={{ fontSize: 13, fontWeight: 700, color: active ? '#0ea5e9' : '#6b7280' }}>{opt.label}</div>
-                            <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>{opt.desc}</div>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* ── Center picker (specific mode) ── */}
-                    {broadcastTarget !== 'all' && (
-                      <div style={{ marginBottom: 16 }}>
-                        <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#6b7280', marginBottom: 6, textTransform: 'uppercase' }}>Select Center *</label>
-                        <select
-                          value={broadcastTarget}
-                          onChange={e => setBroadcastTarget(e.target.value)}
-                          disabled={broadcasting}
-                          style={{ ...s.input, width: '100%', boxSizing: 'border-box', cursor: 'pointer' }}
-                        >
-                          <option value="">— choose a center —</option>
-                          {activeCenters.map(c => (
-                            <option key={c._id} value={c._id}>{c.centerName} ({c.adminEmail})</option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-
-                    {/* ── Recipient info banner ── */}
-                    <div style={{ background: 'rgba(14,165,233,0.07)', border: '1px solid rgba(14,165,233,0.2)', borderRadius: 10, padding: '9px 14px', marginBottom: 18, fontSize: 12, color: '#6b7280' }}>
-                      This will email <strong style={{ color: '#0ea5e9' }}>{recipientLabel}</strong>.
-                    </div>
-
+                    <label>Audience
+                      <select style={s.input} disabled={broadcasting} value={broadcastAudience} onChange={e => { setBroadcastAudience(e.target.value); setBroadcastTarget('all'); }}>
+                        <option value="centers">Centers</option><option value="teachers">Standalone teachers</option>
+                      </select>
+                    </label>
+                    <label>Recipients
+                      <select style={s.input} disabled={broadcasting} value={broadcastTarget} onChange={e => setBroadcastTarget(e.target.value)}>
+                        <option value="all">All active {teachers ? 'standalone teachers' : 'centers'} ({people.length})</option>
+                        {people.map(person => <option key={person._id} value={person._id}>{person.name} ({person.email})</option>)}
+                      </select>
+                    </label>
+                    <label>Email design
+                      <select style={s.input} disabled={broadcasting} value={broadcastTemplate} onChange={e => setBroadcastTemplate(e.target.value)}>
+                        {Object.entries(broadcastOptions?.themes || {}).map(([key, [name]]) => <option key={key} value={key}>{name}</option>)}
+                      </select>
+                    </label>
+                    {theme && <div style={{ background: theme[2], color: 'white', padding: '14px 18px', borderRadius: 12, borderBottom: '3px solid #d8b574', marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <div><div style={{ color: '#fff1cd', font: '700 10px Arial, sans-serif', letterSpacing: 2 }}>E.G.O</div><div style={{ font: '21px Georgia, serif' }}>{theme[0]}</div></div>
+                      <span aria-hidden="true" style={{ fontSize: 26, color: '#fff1cd' }}>{theme[1] || '✦'}</span>
+                    </div>}
+                    {!broadcastOptions && <p role="status">{broadcastError || 'Loading announcement options…'}</p>}
                     {/* ── Subject ── */}
                     <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#6b7280', marginBottom: 5, textTransform: 'uppercase' }}>Subject *</label>
                     <input
@@ -1889,7 +1880,7 @@ export default function SuperAdminDashboard() {
                         }}
                       >
                         <Send size={13} />
-                        {broadcasting ? 'Sending…' : broadcastTarget === 'all' ? 'Send to All Centers' : `Send to ${selectedCenter?.centerName || 'Center'}`}
+                        {broadcasting ? 'Sending…' : `Send to ${recipientLabel || 'recipients'}`}
                       </button>
                     </div>
                   </>

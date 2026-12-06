@@ -1,3 +1,4 @@
+import TeacherWorkspace from '../models/master/TeacherWorkspace.js';
 import express from 'express';
 import bcrypt from '../utils/passwordHash.js';
 import jwt from 'jsonwebtoken';
@@ -1730,45 +1731,89 @@ router.patch('/centers/:id/limits', verifySuperAdmin, strictLimiter, validateCen
   }
 });
 
+const broadcastThemes = {
+  "classic": [
+    "Announcement",
+    "",
+    "#265446"
+  ],
+  "christmas": [
+    "Merry Christmas",
+    "🔔",
+    "#a32232"
+  ],
+  "newYear": [
+    "Happy New Year",
+    "🎆",
+    "#233768"
+  ],
+  "lunar": [
+    "Happy Lunar New Year",
+    "🏮",
+    "#a33424"
+  ],
+  "eid": [
+    "Eid Mubarak",
+    "🌙",
+    "#176452"
+  ],
+  "diwali": [
+    "Happy Diwali",
+    "🪔",
+    "#793562"
+  ],
+  "easter": [
+    "Happy Easter",
+    "🌷",
+    "#714d80"
+  ]
+};
+const activeTeachers = { status: 'active', ownerId: { $ne: null } };
+router.get('/broadcast/options', verifySuperAdmin, async (_req, res) => {
+  try {
+    const teachers = await TeacherWorkspace.find(activeTeachers).select('name email').sort({ name: 1 }).lean();
+    res.json({ teachers, themes: broadcastThemes });
+  } catch { serverError(res); }
+});
 // POST /api/super-admin/broadcast — email all active centers, or a specific one
 router.post('/broadcast', verifySuperAdmin, emailLimiter, validateBroadcast, async (req, res) => {
   try {
-    const { subject, message, centerId } = req.body;
-    if (!subject?.trim() || !message?.trim())
-      return badRequest(res, 'Subject and message are required');
-
-    const query = centerId
-      ? { _id: centerId }
-      : { status: 'active' };
-    const centers = await Center.find(query).select('centerName adminEmail').lean();
-
-    if (centers.length === 0)
-      return badRequest(res, 'No centers found for the selected target');
-
+    const { subject, message, centerId, teacherId, audience = 'centers', template = 'classic' } = req.body;
+    if (!['teachers', 'centers'].includes(audience) || !Object.hasOwn(broadcastThemes, template))
+      return badRequest(res, 'Invalid announcement options');
+    const validId = id => typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id);
+    if ((teacherId !== undefined && (audience !== 'teachers' || !validId(teacherId))) ||
+        (centerId !== undefined && (audience !== 'centers' || !validId(centerId))))
+      return badRequest(res, 'Invalid recipient');
+    const recipients = audience === 'teachers'
+      ? await TeacherWorkspace.find({ ...activeTeachers, ...(teacherId && { _id: teacherId }) }).select('name email').lean()
+      : (await Center.find({ status: 'active', ...(centerId && { _id: centerId }) }).select('centerName adminEmail').lean())
+        .map(c => ({ name: c.centerName + ' Admin', email: c.adminEmail }));
+    if (!recipients.length) return badRequest(res, 'No active recipients found');
+    const [heading, symbol, color] = broadcastThemes[template];
     let sent = 0, failed = 0;
-
-    await Promise.all(centers.map(async (center) => {
-      try {
-        await sendEmail({
-          to:      center.adminEmail,
-          subject: subject.trim(),
-          html: `
-            <p>Dear <strong>${escHtml(center.centerName)}</strong> Admin,</p>
-            <div style="white-space:pre-line">${escHtml(message.trim())}</div>
-            <br/>
-            <p>— The ${config.appName} Team</p>
-          `,
-        });
-        sent++;
-      } catch { failed++; }
-    }));
-
+    for (let offset = 0; offset < recipients.length; offset += 10) {
+      await Promise.all(recipients.slice(offset, offset + 10).map(async recipient => {
+        try {
+          const delivery = await sendEmail({
+            centerName: 'E.G.O',
+            to: recipient.email, subject: subject.trim(),
+            html: `<div style="max-width:580px;margin:auto;font:16px/1.6 Arial,sans-serif;color:#24332e">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="${color}" style="border-radius:12px;border-bottom:3px solid #d8b574"><tr><td style="padding:14px 18px;color:white"><span style="font:700 10px Arial,sans-serif;letter-spacing:2px;color:#fff1cd">E.G.O</span><br><span style="font:normal 21px Georgia,serif">${heading}</span></td><td align="right" style="padding:12px 18px;color:#fff1cd;font-size:26px" aria-hidden="true">${symbol || '✦'}</td></tr></table>
+              <div style="padding:20px 24px;border:1px solid #dde3df"><p>Dear ${escHtml(recipient.name)},</p>
+              <p>${escHtml(message.trim()).replace(/\r?\n/g, '<br>')}</p><p>— The E.G.O Team</p></div></div>`,
+          });
+          if (delivery?.success && !delivery.skipped) sent++;
+          else failed++;
+        } catch { failed++; }
+      }));
+    }
     await writeAuditLog({
       action: 'BROADCAST_SENT', superAdmin: req.superAdmin,
-      details: { subject: subject.trim(), sent, failed, total: centers.length, centerId: centerId || 'all' }, ip: req.ip,
+      details: { subject: subject.trim(), sent, failed, total: recipients.length, audience, template, recipientId: teacherId || centerId || 'all' }, ip: req.ip,
     });
 
-    res.json({ success: true, sent, failed, total: centers.length });
+    res.json({ success: true, sent, failed, total: recipients.length });
   } catch (err) {
     logger.error('❌ Broadcast error:', { error: err?.message });
     serverError(res);

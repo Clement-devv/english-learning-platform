@@ -105,6 +105,7 @@ export function renderStandaloneStatementPdf(report, { daily = false, byStudent 
     let previousGroup;
     for (const row of sortedEntries) {
       if (byStudent && previousGroup !== keyOf(row)) {
+        if (previousGroup !== undefined) y += 12;
         previousGroup = keyOf(row);
         const count = counts.get(previousGroup);
         ensure(115);
@@ -114,7 +115,6 @@ export function renderStandaloneStatementPdf(report, { daily = false, byStudent 
       const date = new Intl.DateTimeFormat('en-GB', {
         timeZone: report.timezone,
         dateStyle: 'medium',
-        timeStyle: 'short',
       }).format(new Date(row.date));
       const label = byStudent ? row.title : `${row.title}\n${row.student} · ${centerName(row.centerId)}`;
       const values = [

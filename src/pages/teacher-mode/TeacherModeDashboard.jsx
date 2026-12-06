@@ -102,6 +102,7 @@ export default function TeacherModeDashboard({ liveBookingId, onReturnToClass } 
   const activeRefresh = useRef(null);
   const failedPaths = useRef([]);
   const [refreshError, setRefreshError] = useState('');
+  const [taughtPeriods, setTaughtPeriods] = useState(null);
   const needsEarnings = tab === 'earnings';
   const refresh = useCallback(async (options = {}) => {
     if (!teacherModeKey()) { navigate('/teacher-mode/login', { replace: true }); return; }
@@ -111,6 +112,7 @@ export default function TeacherModeDashboard({ liveBookingId, onReturnToClass } 
     activeRefresh.current = controller;
     const sections = [
       ['/managed-centers', 'centers', setCenters], ['/managed-students', 'students', setStudents],
+      ...(tab === 'overview' ? [['/classes-taught', 'classes taught', setTaughtPeriods]] : []),
       ['/work', 'classes', setWork], ['/earnings', 'earnings', setEarnings], ['/messages', 'messages', setMessages],
     ].filter(([path]) => (path !== '/earnings' || needsEarnings) && (!options?.failedOnly || failedPaths.current.includes(path)));
     const results = await Promise.allSettled(sections.map(async ([path, , update]) => {
@@ -178,7 +180,7 @@ export default function TeacherModeDashboard({ liveBookingId, onReturnToClass } 
     <section className="tm-main" id="teacher-workspace-content" tabIndex={-1}>
       <header className="tm-header"><div><span className="tm-eyebrow">YOUR SPACE TO MAKE A DIFFERENCE</span><h1>{tab === 'overview' ? studioText('The teacher studio') : studioText(tabs.find(t => t[0] === tab)?.[1])}</h1></div><div className="tm-header-controls"><button type="button" disabled={busy || hasActiveUploads || !!liveBookingId} title={liveBookingId ? "Return to your classroom and finish the class before refreshing." : hasActiveUploads ? "Wait for recording uploads to finish before refreshing." : undefined} onClick={() => window.location.reload()}><RefreshCw size={16} aria-hidden="true" />{studioText("Refresh page")}</button><span className="tm-header-date">{new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date())}</span>{!['students', 'parent-links'].includes(tab) && <label><span>{studioText("Workspace view")}</span><select value={centerId} onChange={e => setCenterId(e.target.value)}><option value="">{studioText("All centers")}</option>{centers.map(c => <option key={c._id} value={c._id}>{c.name}{c.archived ? ' · archived' : ''}</option>)}</select></label>}</div></header>
       {error && <div role="alert" className="tm-notice tm-error">{error}</div>}{refreshError && <div role="alert" className="tm-notice tm-error">{refreshError} <button onClick={() => refresh({ failedOnly: true })}>Retry</button></div>}{notice && <p role="status" className="tm-notice">{notice}</p>}{loading ? <div className="tm-card" role="status">Loading your workspace…</div> : <Suspense fallback={<div className="tm-card" role="status">Loading tab…</div>}>
-      {tab === 'overview' && <TeacherWorkspaceOverview teacher={teacherInfo} centers={centers} students={filteredStudents} work={filteredWork} messages={messages.filter(m => !centerId || filteredStudents.some(s => s._id === m.studentId))} onNavigate={switchTab} />}
+      {tab === 'overview' && <TeacherWorkspaceOverview taughtPeriods={taughtPeriods?.filter(p => !centerId || p.centerId === centerId)} teacher={teacherInfo} centers={centers} students={filteredStudents} work={filteredWork} messages={messages.filter(m => !centerId || filteredStudents.some(s => s._id === m.studentId))} onNavigate={switchTab} />}
       {tab === 'centers' && <CentersSection centers={centers} students={students} busy={busy} run={run} onViewStudents={id => switchTab('students', { centerId: id })} />}
       {tab === 'students' && <StudentsSection centers={centers} students={students} busy={busy} run={run} refresh={refresh} centerFilter={studentCenterFilter} onCenterFilter={setStudentCenterFilter} />}
       {tab === 'parent-links' && <TeacherParentLinks centers={centers} students={students} busy={busy} run={run} copy={copy} onOpenTool={(kind, id) => { setCenterId(String(id)); switchTab({ homework: 'homework', quiz: 'quizzes', game: 'games', recording: 'recordings' }[kind]); }} />}

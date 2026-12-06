@@ -1,10 +1,14 @@
+import { useState } from 'react';
+import FlipBoard from '../../components/dashboard/FlipBoard';
 import { studioText } from './studioLanguage';
 import { ArrowDownLeft, ArrowUpRight, BookOpen, Building2, CalendarDays, Check, Clock3, Link2, MessageCircle, Play, Plus, Video } from 'lucide-react';
 
 const lessonDate = date => new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date(date));
 const lessonTime = date => new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(date));
 
-export default function TeacherWorkspaceOverview({ teacher, centers, students, work, messages, onNavigate }) {
+export default function TeacherWorkspaceOverview({ taughtPeriods, teacher, centers, students, work, messages, onNavigate }) {
+  const [showPrevious, setShowPrevious] = useState(false);
+  const previousPeriods = taughtPeriods?.filter(p => !p.current);
   const upcoming = work.filter(w => ['accepted', 'open', 'full', 'in-progress'].includes(w.status))
     .slice().sort((a, b) => new Date(a.scheduledTime) - new Date(b.scheduledTime));
   const next = upcoming.find(w => new Date(w.scheduledTime) >= new Date()) || upcoming[0];
@@ -13,11 +17,11 @@ export default function TeacherWorkspaceOverview({ teacher, centers, students, w
   const stats = [
     { label: 'Managed centers', value: centers.filter(c => !c.archived).length, detail: 'Your schools & private clients', Icon: Building2 },
     { label: 'Students', value: students.length, detail: 'Learning in your workspace', Icon: BookOpen },
-    { label: 'Classes taught', value: work.filter(w => w.status === 'completed').length, detail: 'A record of your teaching', Icon: Check },
+    { label: 'Classes taught', value: taughtPeriods?.reduce((sum, p) => sum + (p.current ? p.count : 0), 0) ?? '—', detail: 'Current pay period', Icon: Check },
     { label: 'Published updates', value: published.length, detail: 'Learning shared with families', Icon: Link2 },
   ];
   return <>
-    <section className="tm-studio-hero" aria-labelledby="studio-title">
+    <FlipBoard role="teacher" className="tm-overview-board"><section className="tm-studio-hero" aria-labelledby="studio-title">
       <div className="tm-hero-copy">
         <span className="tm-greeting"><span className="tm-status-dot" />{studioText("Hello")}, {teacher.firstName || studioText("teacher")}.</span>
         <h2 id="studio-title">{studioText("Your teaching.")}<br /><em>{studioText("Closer connections.")}</em></h2>
@@ -36,9 +40,14 @@ export default function TeacherWorkspaceOverview({ teacher, centers, students, w
         </article>
         <div className="tm-scene-caption" aria-hidden="true"><span>YOUR CRAFT.</span><span>YOUR SPACE.</span></div>
       </div>
-    </section>
+    </section></FlipBoard>
 
-    <div className="tm-grid tm-stats">{stats.map(({ label, value, detail, Icon }) => <article className="tm-card tm-stat" key={label}><div className="tm-row"><span>{label}</span><Icon size={17} /></div><strong>{String(value).padStart(2, '0')}</strong><p>{detail}</p></article>)}</div>
+    <div className="tm-grid tm-stats">{stats.map(({ label, value, detail, Icon }) => <article className="tm-card tm-stat" key={label}><div className="tm-row"><span>{label}</span><Icon size={17} /></div><strong>{typeof value === 'number' ? String(value).padStart(2, '0') : value}</strong><p>{detail}</p>{label === 'Classes taught' && <>
+      <button type="button" className="tm-period-toggle" aria-label="Previous pay period" aria-expanded={showPrevious} onClick={() => setShowPrevious(open => !open)}><Play size={12} fill="none" aria-hidden="true" /></button>
+      {showPrevious && <div>{previousPeriods?.map(p => <p key={p.centerId + p.first}><b>{p.name}</b><br />{p.first} – {p.last}<br />{p.count} {p.count === 1 ? 'class' : 'classes'}</p>)}
+        {previousPeriods?.length === 0 && <p>No classes taught in the previous pay period.</p>}
+      </div>}
+    </>}</article>)}</div>
 
     <div className="tm-overview-columns">
       <section className="tm-card tm-lessons-panel"><div className="tm-panel-heading"><div><span className="tm-eyebrow">A LITTLE STRUCTURE, MORE SPACE TO TEACH</span><h2>Your next lessons</h2></div><button className="tm-text-button" onClick={() => onNavigate('schedule')}>Calendar<ArrowUpRight size={15} /></button></div>

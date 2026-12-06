@@ -772,10 +772,11 @@ it('reserves a whole series against paid credits', async () => {
 
 
 it('syncs a standalone teacher and workspace to the Nigeria timezone', async () => {
-  const res = await call(teacher, 'patch', '/teachers/' + jwt.decode(teacher.token).id + '/timezone').send({ timezone: 'Africa/Lagos' });
+  const timezoneTeacher = await invite('timezone@test.com');
+  const res = await call(timezoneTeacher, 'patch', '/teachers/' + jwt.decode(timezoneTeacher.token).id + '/timezone').send({ timezone: 'Africa/Lagos' });
   expect(res.status).toBe(200);
-  const workspace = await TeacherWorkspace.findOne({ key: jwt.decode(teacher.token).centerId });
+  const workspace = await TeacherWorkspace.findOne({ key: jwt.decode(timezoneTeacher.token).centerId });
   expect(workspace.timezone).toBe('Africa/Lagos');
-  const profile = await call(teacher, 'get', '/teachers/' + jwt.decode(teacher.token).id);
+  const profile = await call(timezoneTeacher, 'get', '/teachers/' + jwt.decode(timezoneTeacher.token).id);
   expect(profile.body.timezone).toBe('Africa/Lagos');
 });

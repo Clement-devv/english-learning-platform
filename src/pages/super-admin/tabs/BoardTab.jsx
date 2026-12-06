@@ -32,6 +32,7 @@ const statusOf = (m) => {
 
 const audienceOf = (m) => {
   const t = m.target || {};
+  if (t.standalone) return t.allTeachers ? "All standalone teachers" : `${t.teacherIds.length} standalone teachers`;
   const where = t.allCenters ? 'All centers' : (m.centerNames?.length === 1 ? m.centerNames[0] : `${t.centerIds?.length || 0} centers`);
   const who = (t.roles || []).map((r) => {
     if (r === 'teacher' && !t.allTeachers) return `${t.teacherIds.length} teacher${t.teacherIds.length === 1 ? '' : 's'}`;
@@ -143,6 +144,17 @@ function Editor({ initial, centers, apiBase, headers, onClose, onSaved }) {
   const set = (patch) => setM((x) => ({ ...x, ...patch }));
   const setT = (patch) => setM((x) => ({ ...x, target: { ...x.target, ...patch } }));
   const t = m.target;
+  const [teachers, setTeachers] = useState([]);
+  const pickStandalone = t.standalone && !t.allTeachers;
+  useEffect(() => {
+    if (!pickStandalone) return;
+    const controller = new AbortController();
+    fetch(`${apiBase}/teacher-mode/admin/workspaces`, { headers, signal: controller.signal })
+      .then(async response => { if (!response.ok) throw Error(); return response.json(); })
+      .then(data => setTeachers(data.data.filter(w => w.status === 'active' && w.ownerId)))
+      .catch(() => { if (!controller.signal.aborted) setError('Could not load standalone teachers.'); });
+    return () => controller.abort();
+  }, [pickStandalone, apiBase, headers.Authorization]);
   const singleCenter = !t.allCenters && t.centerIds.length === 1 ? t.centerIds[0] : null;
   const activeCenters = useMemo(() => centers.filter((c) => c.status === 'active'), [centers]);
   const shownCenters = activeCenters.filter((c) => c.centerName?.toLowerCase().includes(centerQ.toLowerCase()));
@@ -244,6 +256,9 @@ function Editor({ initial, centers, apiBase, headers, onClose, onSaved }) {
             </Section>
 
             <Section title="Audience">
+              <Segmented value={t.standalone ? "standalone" : "centers"} options={[{value:"centers", label:"Centers"}, {value:"standalone",label:"Standalone teachers"}]} onChange={v => setT({...EMPTY.target, standalone:v === "standalone"})} />
+              {t.standalone ? <><Segmented value={t.allTeachers ? "all" : "some"} options={[{value:"all",label:"All standalone teachers"},{value:"some",label:"Choose teachers"}]} onChange={v => setT({allTeachers:v === "all"})} />
+              {!t.allTeachers && <div style={{maxHeight:200,overflowY:"auto"}}>{teachers.map(w => <label className="sa-pick-row" key={w.ownerId}><input type="checkbox" checked={t.teacherIds.includes(w.ownerId)} onChange={e => setT({teacherIds:e.target.checked ? [...t.teacherIds,w.ownerId] : t.teacherIds.filter(id => id !== w.ownerId)})} />{w.name} · {w.email}</label>)}</div>}</> : <>
               <Segmented value={t.allCenters ? 'all' : 'some'} onChange={(v) => setT({ allCenters: v === 'all' })}
                 options={[{ value: 'all', label: 'All centers' }, { value: 'some', label: 'Choose centers' }]} />
               {!t.allCenters && (
@@ -290,6 +305,7 @@ function Editor({ initial, centers, apiBase, headers, onClose, onSaved }) {
               ) : (t.roles.includes('teacher') || t.roles.includes('student')) && (
                 <p className="sa-hint">To pick individual teachers or students, choose exactly one center.</p>
               )}
+              </>}
             </Section>
           </div>
 

@@ -1,3 +1,4 @@
+import { standaloneBoardRoutes } from './boardRoutes.js';
 import { localDateStr, localDayRange, safeTimeZone } from '../utils/dailyClassReport.js';
 import { withStandaloneFooter } from '../emails/standaloneFooter.js';
 import { usedClassCounts } from '../utils/standaloneClassCounts.js';
@@ -854,18 +855,13 @@ function salaryPeriod(salaryDay, day) {
   const date = new Date(day);
   const y = date.getUTCFullYear(), m = date.getUTCMonth();
   const boundary = month => new Date(Date.UTC(y, month, Math.min(salaryDay, new Date(Date.UTC(y, month + 1, 0)).getUTCDate())));
-  if (salaryDay >= 29) {
-    // Late-month paydays close their cycle after the entire local payday.
-    const closingMonth = date <= boundary(m) ? m : m + 1;
-    const payDate = boundary(closingMonth);
-    return {
-      start: new Date(+boundary(closingMonth - 1) + 86400000),
-      end: new Date(+payDate + 86400000),
-      payDate,
-    };
-  }
-  const month = date >= boundary(m) ? m : m - 1;
-  return { start: boundary(month), end: boundary(month + 1), payDate: boundary(month + 1) };
+  const closingMonth = date <= boundary(m) ? m : m + 1;
+  const payDate = boundary(closingMonth);
+  return {
+    start: new Date(+boundary(closingMonth - 1) + 86400000),
+    end: new Date(+payDate + 86400000),
+    payDate,
+  };
 }
 function centerPeriod(center, day) {
   const schedule = center.salarySchedule || [];
@@ -922,10 +918,7 @@ async function standaloneEarnings(req) {
     }
     for (const r of rows.filter(r => r.received !== undefined)) {
       const { day, currency } = r._id;
-      // A payment on the opening payday settles the period that just ended.
-      const previousDay = new Date(Date.parse(day) - 86400000).toISOString().slice(0, 10);
-      const closingPayday = centerPeriod(c, previousDay).payDate.toISOString().slice(0, 10);
-      ledger(day === closingPayday ? previousDay : day, currency).received += r.received;
+      ledger(day, currency).received += r.received;
     }
     for (const currency of new Set([c.currency, ...rows.map(r => r._id.currency)])) ledger(today, currency);
     for (const entry of periods.values()) {
@@ -950,6 +943,35 @@ async function standaloneEarnings(req) {
     }) };
   });
 }
+app.get('/classes-taught', handle(async (req, res) => {
+  const timezone = safeTimeZone(req.center?.timezone || req.teacherWorkspace?.timezone);
+  const today = localDateStr(new Date(), timezone);
+  const pipeline = [
+    { $match: { status: 'completed' } },
+    { $group: { _id: { center: '$managedCenterId', day: { $dateToString: { format: '%Y-%m-%d', date: { $ifNull: ['$completedAt', '$scheduledTime'] }, timezone } } }, count: { $sum: 1 } } },
+  ];
+  const [centers, individual, group] = await Promise.all([
+    teacherModeModels(req.db).ManagedCenter.find().select('name salaryDay salarySchedule').lean(),
+    Booking(req).aggregate(pipeline), Group(req).aggregate(pipeline),
+  ]);
+  const byCenter = new Map(centers.map(c => [String(c._id), c]));
+  const periods = new Map();
+  for (const { _id, count } of [...individual, ...group]) {
+    if (!_id.day) continue;
+    const centerId = String(_id.center || '');
+    const center = byCenter.get(centerId) || {};
+    const currentStart = centerPeriod(center, today).start;
+    const priorDay = new Date(+currentStart - 86400000).toISOString().slice(0, 10);
+    if (_id.day < centerPeriod(center, priorDay).start.toISOString().slice(0, 10) || _id.day > today) continue;
+    const { start, end } = centerPeriod(center, _id.day);
+    const first = start.toISOString().slice(0, 10);
+    const last = new Date(+end - 1).toISOString().slice(0, 10);
+    const key = centerId + ':' + first;
+    if (!periods.has(key)) periods.set(key, { centerId, name: center.name || 'Unassigned center', first, last, current: first <= today && today <= last, count: 0 });
+    periods.get(key).count += count;
+  }
+  result(res, [...periods.values()].sort((a, b) => b.last.localeCompare(a.last) || a.name.localeCompare(b.name)));
+}));
 app.get('/earnings', handle(async (req, res) => result(res, await standaloneEarnings(req))));
 app.get(['/earnings/statement', '/earnings/statement.pdf'], handle(async (req, res) => {
   const teacher = await req.db.models.Teacher.findById(req.user.id).select('firstName lastName timezone').lean();
@@ -1032,6 +1054,7 @@ app.use('/games/ai', (req, res, next) => {
 app.post(['/group-classes', '/group-classes/:id/enroll'], (_req, res) =>
   res.status(400).json({ success: false, message: 'Book group lessons from Classes and updates.' }));
 for (const [prefix, child] of Object.entries({ auth: authRoutes, homework: homeworkRoutes, quiz: quizRoutes, games: gameRoutes, 'games/ai': gameAiRoutes, vocab: vocabRoutes, recordings: recordingRoutes, 'recording-links': recordingLinkRoutes, classroom: classroomRoutes, content: contentRoutes, agora: agoraRoutes, 'teacher-assignments': teacherAssignmentRoutes, teachers: teacherRoutes, 'teacher-availability': teacherAvailabilityRoutes, 'class-summaries': classSummaryRoutes, 'group-classes': groupClassRoutes })) app.use(`/${prefix}`, child);
+app.use('/board', standaloneBoardRoutes);
 router.use('/app', teacherWorkspaceAuth, app);
 router.use((error, _req, res, _next) => {
   if (res.headersSent) return;
