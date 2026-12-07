@@ -153,8 +153,8 @@ export default function VideoCall({
 
   // Expose stopRecording to parent imperatively (e.g. AgoraClassroom Leave Early)
   useEffect(() => {
-    if (commandsRef) commandsRef.current = { stopRecording };
-  }, [stopRecording, commandsRef]);
+    if (commandsRef) commandsRef.current = { startRecording, stopRecording };
+  }, [startRecording, stopRecording, commandsRef]);
 
   // Notify parent whenever recording state changes so it can drive its leave modal
   useEffect(() => {

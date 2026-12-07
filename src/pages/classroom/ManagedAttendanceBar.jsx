@@ -9,13 +9,15 @@ import { UserCheck, UserX, Loader, Info } from "lucide-react";
 
 const fmtClock = (d) => new Date(d).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
-export default function ManagedAttendanceBar({ core }) {
+export default function ManagedAttendanceBar({ core, onStartRecording }) {
   const { managedStudent, isStudentPresent, setManagedStudentPresence, managedPresenceBusy, managedJoinedAt } = core;
   const [error, setError] = useState("");
   if (!managedStudent) return null;
 
   const toggle = async () => {
     setError("");
+    // Open the browser picker during the click, before the attendance request awaits.
+    if (!isStudentPresent && !managedJoinedAt) onStartRecording?.();
     try { await setManagedStudentPresence(!isStudentPresent); }
     catch (e) { setError(e?.response?.data?.message || "Could not update attendance. Please try again."); }
   };
@@ -40,6 +42,7 @@ export default function ManagedAttendanceBar({ core }) {
         </p>
       </div>
 
+      <div className="flex flex-col items-start gap-1">
       <button
         type="button"
         onClick={toggle}
@@ -56,6 +59,10 @@ export default function ManagedAttendanceBar({ core }) {
           : isStudentPresent ? <UserX className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
         {isStudentPresent ? "Student left" : managedJoinedAt ? "Student is back" : "Student joined"}
       </button>
+      {!isStudentPresent && !managedJoinedAt && onStartRecording && (
+        <p className="max-w-xs text-xs text-amber-800">This opens the class recording window. You can cancel it and still mark the student present.</p>
+      )}
+      </div>
 
       {error && <p className="w-full text-xs font-semibold text-red-600">{error}</p>}
     </div>

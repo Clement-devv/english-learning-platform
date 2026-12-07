@@ -657,7 +657,7 @@ export default function AgoraClassroom({ classData, userRole, onLeave, googleMee
       </div>
 
       {/* MANAGED STUDENT: teacher confirms attendance (replaces the waiting banner) */}
-      <ManagedAttendanceBar core={core} />
+      <ManagedAttendanceBar core={core} onStartRecording={vcIsRecording || vcUploading ? undefined : () => videoCallCommandsRef.current?.startRecording()} />
 
       {/* WAITING BANNER */}
       {!classStarted && !core.managedStudent && (

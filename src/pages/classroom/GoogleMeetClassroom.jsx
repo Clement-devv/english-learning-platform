@@ -282,7 +282,7 @@ export default function GoogleMeetClassroom({ classData, userRole, onLeave, goog
       {/* MANAGED STUDENT: teacher confirms attendance */}
       {core.managedStudent && (
         <div className="flex-shrink-0 mx-4 sm:mx-6 mb-2 rounded-2xl overflow-hidden shadow-sm">
-          <ManagedAttendanceBar core={core} />
+          <ManagedAttendanceBar core={core} onStartRecording={isRecording || uploadingRecording ? undefined : startRecording} />
         </div>
       )}
 
