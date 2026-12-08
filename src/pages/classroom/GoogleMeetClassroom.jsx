@@ -281,7 +281,7 @@ export default function GoogleMeetClassroom({ classData, userRole, onLeave, goog
         </div>
       </div>
 
-      {userRole === "teacher" && isRecording && <RecordingMicControl muted={recordingMicMuted} onToggle={toggleRecordingMic} />}
+      {userRole === "teacher" && <RecordingMicControl recording={isRecording} muted={recordingMicMuted} onToggle={toggleRecordingMic} />}
       {/* MANAGED STUDENT: teacher confirms attendance */}
       {core.managedStudent && (
         <div className="flex-shrink-0 mx-4 sm:mx-6 mb-2 rounded-2xl overflow-hidden shadow-sm">

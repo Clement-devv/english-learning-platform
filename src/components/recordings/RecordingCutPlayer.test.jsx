@@ -5,7 +5,7 @@ import api from '../../api';
 
 vi.mock('../../api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
 it('starts review at zero, previews a middle cut, and saves only after confirmation', async () => {
-  api.get.mockResolvedValue({ data: new Blob(['fixture']) });
+  api.get.mockResolvedValueOnce({ data: { url: 'https://example.test/private-stream' } }).mockResolvedValue({ data: new Blob(['fixture']) });
   api.post.mockResolvedValue({ data: { state: 'processing' } });
   const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test');
   const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
@@ -23,12 +23,17 @@ it('starts review at zero, previews a middle cut, and saves only after confirmat
       expect(video.playbackRate).toBe(rate);
     }
     fireEvent.click(screen.getByText('Trim recording'));
+    expect(api.get.mock.calls[0][0]).toBe('/recordings/r1/playback');
+    const prepared = await waitFor(() => { const v = view.container.querySelector('video'); expect(v?.getAttribute('src')).toBe('blob:test'); return v; });
+    prepared.pause = vi.fn(); prepared.play = vi.fn().mockResolvedValue();
+    if (prepared !== video) Object.defineProperty(prepared, 'duration', {value:60});
+    fireEvent.loadedMetadata(prepared);
     fireEvent.change(screen.getByLabelText('Cut end'), {target:{value:'25'}});
     fireEvent.change(screen.getByLabelText('Cut start'), {target:{value:'10'}});
     fireEvent.click(screen.getByText('Preview cut'));
-    video.currentTime = 10;
-    fireEvent.timeUpdate(video);
-    expect(video.currentTime).toBe(25);
+    prepared.currentTime = 10;
+    fireEvent.timeUpdate(prepared);
+    expect(prepared.currentTime).toBe(25);
     fireEvent.click(screen.getByText('Save'));
     expect(api.post).not.toHaveBeenCalled();
     api.get.mockResolvedValueOnce({data:{state:'failed',range:{from:10,to:25}}}).mockResolvedValue({data:{state:'processing',stage:'cutting'}});

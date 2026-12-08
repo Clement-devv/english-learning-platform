@@ -612,6 +612,32 @@ publicFamily.get('/recordings/:id', handle(async (req, res) => {
 }));
 router.use('/family/:token', publicFamily);
 
+// A media element cannot set the workspace Authorization header on range requests.
+const playbackKey = workspace => getCenterSecret('recording-playback:' + workspace);
+app.get('/recordings/:id/playback', handle(async (req, res) => {
+  if (!oid(req.params.id)) return res.sendStatus(404);
+  const r = await model(req.db, 'Recording', recordingSchema).findOne({ _id: req.params.id, teacherId: req.user.id, source: { $ne: 'external' } }).select('filename cutRevision').lean();
+  if (!r) return res.sendStatus(404);
+  res.set('Cache-Control','private, no-store');
+  if (r.filename.startsWith('centers/')) return res.json({ url: await getPresignedUrl(r.filename, 3600) });
+  const workspace = req.teacherWorkspace.key;
+  const ticket = jwt.sign({ id: String(r._id), teacher: String(req.user.id), revision: r.cutRevision || 0 }, playbackKey(workspace), { expiresIn: '1h', audience: 'recording-playback' });
+  res.json({ path: '/playback/' + encodeURIComponent(workspace) + '/' + r._id + '?ticket=' + ticket });
+}));
+router.get('/playback/:workspace/:id', handle(async (req,res) => {
+  const {workspace,id} = req.params;
+  if (!/^tw-[a-f0-9]{24}$/.test(workspace) || !oid(id)) return res.sendStatus(404);
+  let claims;
+  try { claims = jwt.verify(req.query.ticket, playbackKey(workspace), { algorithms:['HS256'], audience:'recording-playback' }); }
+  catch { return res.sendStatus(403); }
+  if (claims.id !== id || !await TeacherWorkspace.exists({ key: workspace, status:'active', ownerId: claims.teacher })) return res.sendStatus(403);
+  const db = await getDb(workspace);
+  const r = await model(db,'Recording',recordingSchema).findOne({ _id:id, teacherId:claims.teacher, source:{ $ne:'external' } }).select('filename mimeType cutRevision').lean();
+  if (!r || r.filename.startsWith('centers/') || (r.cutRevision || 0) !== claims.revision) return res.sendStatus(404);
+  const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../uploads/recordings');
+  return sendVideoFile(req,res,path.join(dir,path.basename(r.filename)),r.mimeType || 'video/webm');
+}));
+
 app.get('/workspace', handle(async (req, res) => result(res, { name: req.teacherWorkspace.name, email: req.teacherWorkspace.email, key: req.teacherWorkspace.key, teacherId: req.user.id })));
 app.use(teacherModeResourceRoutes);
 app.use(teacherModeLinkRoutes);

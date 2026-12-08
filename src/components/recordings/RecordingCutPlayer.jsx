@@ -1,3 +1,4 @@
+import { modeBase } from '../../pages/teacher-mode/client';
 import { useEffect, useRef, useState } from 'react';
 import api from '../../api';
 import './RecordingCutPlayer.css';
@@ -13,6 +14,8 @@ export default function RecordingCutPlayer({ recording, onEnded, onSaved }) {
   const [didSave, setDidSave] = useState(false);
   const [src, setSrc] = useState('');
   const [loadingKey, retryLoad] = useState(0);
+  const [accurate, setAccurate] = useState(false);
+  const resumeAt = useRef(0);
   const [speed, setSpeed] = useState(1);
   const [duration, setDuration] = useState(0);
   const [from, setFrom] = useState(0), [to, setTo] = useState(0);
@@ -27,11 +30,16 @@ export default function RecordingCutPlayer({ recording, onEnded, onSaved }) {
     const controller = new AbortController();
     let url;
     setSrc(''); setError(''); setDuration(0);
-    api.get(route + '/review', { responseType: 'blob', signal: controller.signal }).then(({ data }) => {
-      if (!controller.signal.aborted) { url = URL.createObjectURL(data); setSrc(url); }
-    }).catch(() => { if (!controller.signal.aborted) setError('Could not prepare this video for review.'); });
+    const request = accurate
+      ? api.get(route + '/review', { responseType: 'blob', signal: controller.signal })
+      : api.get(route + '/playback', { signal: controller.signal });
+    request.then(({ data }) => {
+      if (controller.signal.aborted) return;
+      if (accurate) { url = URL.createObjectURL(data); setSrc(url); }
+      else setSrc(data.url || modeBase + data.path);
+    }).catch(() => { if (!controller.signal.aborted) setError(accurate ? 'Could not prepare this video for review.' : 'Could not open this recording.'); });
     return () => { controller.abort(); if (url) URL.revokeObjectURL(url); };
-  }, [route, revision, loadingKey]);
+  }, [route, revision, loadingKey, accurate]);
 
   useEffect(() => {
     if (state !== 'processing') return;
@@ -45,7 +53,7 @@ export default function RecordingCutPlayer({ recording, onEnded, onSaved }) {
         if (data.range?.to > data.range?.from) setRetryRange(data.range);
         if (data.state !== 'processing') {
           setState(data.state); setError(''); setConfirm(false);
-          if (data.state === 'ready') { setDidSave(true); setRetryRange(null); setEditing(false); setRevision(data.revision); saved.current(); }
+          if (data.state === 'ready') { resumeAt.current = 0; setAccurate(false); setDidSave(true); setRetryRange(null); setEditing(false); setRevision(data.revision); saved.current(); }
           return;
         }
       } catch { if (!cancelled) setError('Waiting to reconnect for the save result…'); }
@@ -54,6 +62,12 @@ export default function RecordingCutPlayer({ recording, onEnded, onSaved }) {
     poll();
     return () => { cancelled = true; clearTimeout(timer); };
   }, [route, state]);
+
+  function prepare(edit) {
+    resumeAt.current = video.current?.currentTime || 0;
+    video.current?.pause();
+    setAccurate(true); setEditing(edit);
+  }
 
   function previewCut() {
     preview.current = true;
@@ -73,8 +87,13 @@ export default function RecordingCutPlayer({ recording, onEnded, onSaved }) {
   }
   const busy = state === 'processing' || state === 'submitting';
   return <div className="recording-cut-player">
-    {src && <video ref={video} src={src} controls autoPlay playsInline preload="auto"
-      onLoadedMetadata={e => { e.currentTarget.playbackRate = speed; const d = e.currentTarget.duration; if (Number.isFinite(d)) { setDuration(d); setFrom(0); setTo(Math.min(1, d)); } }}
+    {src && <video ref={video} src={src} controls autoPlay={!editing} playsInline preload="auto"
+      onError={() => {
+        if (!accurate) { prepare(false); return; }
+        setSrc('');
+        setError('This recording could not be played.');
+      }}
+      onLoadedMetadata={e => { e.currentTarget.playbackRate = speed; const d = e.currentTarget.duration; if (Number.isFinite(d)) { if (resumeAt.current) { e.currentTarget.currentTime = Math.min(d, resumeAt.current); resumeAt.current = 0; } setDuration(d); setFrom(0); setTo(Math.min(1, d)); } }}
       onTimeUpdate={e => { const v = e.currentTarget; if (preview.current && v.currentTime >= from && v.currentTime < to) v.currentTime = to; }}
       onEnded={() => { if (!editing && !busy) onEnded(); preview.current = false; }} />}
     {src && <label>Preview speed
@@ -86,7 +105,7 @@ export default function RecordingCutPlayer({ recording, onEnded, onSaved }) {
         {[1, 2, 3].map(rate => <option key={rate} value={rate}>{rate}×</option>)}
       </select>
     </label>}
-    {!src && !error && <p role="status">Preparing video for review…</p>}
+    {!src && !error && <p role="status">{accurate ? 'Preparing video for review…' : 'Opening recording…'}</p>}
     {error && <p role="alert">{error} {!src && <button onClick={() => retryLoad(k => k + 1)}>Retry</button>}</p>}
     {busy ? <div role="status">
       <p>Saving cut · {{ preparing: 'Preparing video', cutting: 'Removing selected section', saving: 'Saving edited video' }[stage]}</p>
@@ -95,8 +114,9 @@ export default function RecordingCutPlayer({ recording, onEnded, onSaved }) {
       {didSave && <p role="status">Edited recording saved.</p>}
       {state === 'failed' && retryRange && <button onClick={() => save(retryRange)}>Retry save · {clock(retryRange.from)} – {clock(retryRange.to)}</button>}
       {state === 'failed' && !error && <p role="alert">The cut failed. This part stays hidden from families until a cut is saved.</p>}
-      {!editing && duration > 0 && <button onClick={() => { video.current.pause(); setEditing(true); }}>{state === 'failed' ? 'Retry cut' : 'Trim recording'}</button>}
-      {editing && <fieldset disabled={confirm}>
+      {!editing && src && <button onClick={() => prepare(true)}>{state === 'failed' ? 'Retry cut' : 'Trim recording'}</button>}
+      {!accurate && src && <button onClick={() => prepare(false)}>Prepare for accurate seeking</button>}
+      {editing && accurate && src && duration > 0 && <fieldset disabled={confirm}>
         <legend>Remove this section</legend>
         <p>{clock(from)} – {clock(to)} · {clock(to - from)} to remove</p>
         <div className="recording-cut-track" style={{ '--from': (from / duration * 100) + '%', '--to': (to / duration * 100) + '%' }}>

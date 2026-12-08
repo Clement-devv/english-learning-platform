@@ -1,3 +1,4 @@
+import { acquireReview } from '../utils/recordingReviewCache.js';
 // server/routes/recordingRoutes.js
 import { randomUUID } from 'node:crypto';
 import { prepareReview, cutReview, saveCut } from '../utils/recordingCut.js';
@@ -567,7 +568,7 @@ router.patch("/booking/:bookingId/keep", verifyToken, async (req, res) => {
 
 // Standalone teachers can review and edit only their own stored recordings.
 const cutWorkers = new Set();
-let preparingReviews = 0;
+
 async function editableRecording(req, res) {
   if (!req.teacherWorkspace) { forbidden(res, 'Standalone workspace required'); return null; }
   const rec = mongoose.isValidObjectId(req.params.id) && await getRecording(req.db).findOne({
@@ -577,16 +578,15 @@ async function editableRecording(req, res) {
   return rec;
 }
 router.get('/:id/review', verifyToken, verifyTeacher, async (req, res, next) => {
-  let review;
+  let lease;
   try {
     const rec = await editableRecording(req, res);
     if (!rec) return;
-    if (preparingReviews >= 3) return res.status(429).json({ message: 'Other recordings are opening. Try again shortly.' });
-    preparingReviews++;
-    try { review = await prepareReview(rec, RECORDINGS_DIR); } finally { preparingReviews--; }
-    res.set('Cache-Control', 'private, no-store').type(review.type);
-    res.sendFile(review.file, err => { review.cleanup().catch(() => {}); if (err) next(err); });
-  } catch (err) { if (review) await review.cleanup(); next(err); }
+    lease = await acquireReview(req.teacherWorkspace.key, rec, RECORDINGS_DIR);
+    if (res.destroyed) { lease.release(); return; }
+    res.set('Cache-Control', 'private, no-store').type(lease.review.type);
+    res.sendFile(lease.review.file, err => { lease.release(); if (err) next(err); });
+  } catch (err) { if (lease) lease.release(); next(err); }
 });
 
 router.get('/:id/cut', verifyToken, verifyTeacher, async (req, res, next) => {
