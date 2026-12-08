@@ -396,7 +396,7 @@ publicFamily.get('/schedule', handle(async (req, res) => {
   const ids = pageClasses.map(c => c.id);
   const [updates, recordings, sharedLinks, singleReviews, groupReviews] = await Promise.all([
     teacherModeModels(req.db).TeacherWork.find({ studentId, bookingId: { $in: ids }, published: true }).select('bookingId summary').lean(),
-    model(req.db, 'Recording', recordingSchema).find({ teacherId: req.teacherWorkspace.ownerId, visibleToStudent: true, $or: [{ bookingId: { $in: ids } }, { groupClassId: { $in: ids } }], $and: [{ $or: [{ autoDeleteAt: { $exists: false } }, { autoDeleteAt: null }, { autoDeleteAt: { $gt: new Date() } }] }] }).select('bookingId groupClassId').lean(),
+    model(req.db, 'Recording', recordingSchema).find({ teacherId: req.teacherWorkspace.ownerId, visibleToStudent: true, cutState: { $exists: false }, $or: [{ bookingId: { $in: ids } }, { groupClassId: { $in: ids } }], $and: [{ $or: [{ autoDeleteAt: { $exists: false } }, { autoDeleteAt: null }, { autoDeleteAt: { $gt: new Date() } }] }] }).select('bookingId groupClassId').lean(),
     model(req.db, 'RecordingLink', recordingLinkSchema).find({ studentId, teacherId: req.teacherWorkspace.ownerId, enabled: true, purgeAt: { $gt: new Date() }, 'shareLink.tokenEnc': { $exists: true, $ne: null }, $or: [{ bookingId: { $in: ids } }, { groupClassId: { $in: ids } }] }).select('bookingId groupClassId createdAt').lean(),
     model(req.db, 'Review', reviewSchema).find({ studentId, teacherId: req.teacherWorkspace.ownerId, bookingId: { $in: ids } }).select('bookingId rating comment').lean(),
     model(req.db, 'StandaloneGroupReview', standaloneGroupReviewSchema).find({ studentId, teacherId: req.teacherWorkspace.ownerId, groupClassId: { $in: ids } }).select('groupClassId rating comment').lean(),
@@ -422,7 +422,7 @@ publicFamily.get('/schedule/:id/materials', handle(async (req, res) => {
   if (!lesson) return res.status(404).json({ success: false, message: 'Class not found.' });
   const [update, recordings, sharedLink] = await Promise.all([
     teacherModeModels(req.db).TeacherWork.findOne({ bookingId: lesson._id, studentId, published: true }).select('summary').lean(),
-    model(req.db, 'Recording', recordingSchema).find({ teacherId, visibleToStudent: true, [group ? 'groupClassId' : 'bookingId']: lesson._id }).select('title filename externalUrl source autoDeleteAt sessionId partNumber startOffset duration createdAt').sort({ createdAt: 1, partNumber: 1 }).lean(),
+    model(req.db, 'Recording', recordingSchema).find({ teacherId, visibleToStudent: true, cutState: { $exists: false }, [group ? 'groupClassId' : 'bookingId']: lesson._id }).select('title filename externalUrl source autoDeleteAt sessionId partNumber startOffset duration createdAt').sort({ createdAt: 1, partNumber: 1 }).lean(),
     model(req.db, 'RecordingLink', recordingLinkSchema).findOne({ teacherId, studentId, enabled: true, purgeAt: { $gt: new Date() }, [group ? 'groupClassId' : 'bookingId']: lesson._id }).select('+shareLink.tokenEnc bookingId groupClassId createdAt').lean(),
   ]);
   const files = [];
@@ -568,7 +568,7 @@ publicFamily.get('/recordings', handle(async (req, res) => {
     Group(req).distinct('_id', { teacherId, 'enrollments.studentId': studentId }),
   ]);
   const Recording = model(req.db, 'Recording', recordingSchema);
-  const filter = { teacherId, visibleToStudent: true, $or: [{ bookingId: { $in: bookingIds } }, { groupClassId: { $in: groupIds } }], $and: [{ $or: [{ autoDeleteAt: { $exists: false } }, { autoDeleteAt: null }, { autoDeleteAt: { $gt: new Date() } }] }] };
+  const filter = { teacherId, visibleToStudent: true, cutState: { $exists: false }, $or: [{ bookingId: { $in: bookingIds } }, { groupClassId: { $in: groupIds } }], $and: [{ $or: [{ autoDeleteAt: { $exists: false } }, { autoDeleteAt: null }, { autoDeleteAt: { $gt: new Date() } }] }] };
   const paged = req.query.page !== undefined;
   let hasMore = false, recordings;
   if (paged) {
@@ -588,7 +588,7 @@ publicFamily.get('/work/:id/recordings', handle(async (req, res) => {
   if (!oid(req.params.id)) throw fail('Invalid class update.');
   const work = await teacherModeModels(req.db).TeacherWork.findOne({ _id: req.params.id, studentId: req.familyGrant.studentId, published: true });
   if (!work) throw fail('Class update not found.');
-  const recordings = await model(req.db, 'Recording', recordingSchema).find({ $or: [{ bookingId: work.bookingId }, { groupClassId: work.bookingId }], visibleToStudent: true }).select('title filename externalUrl source createdAt autoDeleteAt').lean();
+  const recordings = await model(req.db, 'Recording', recordingSchema).find({ $or: [{ bookingId: work.bookingId }, { groupClassId: work.bookingId }], visibleToStudent: true, cutState: { $exists: false } }).select('title filename externalUrl source createdAt autoDeleteAt').lean();
   const files = [];
   for (const r of recordings) {
     if (r.autoDeleteAt && r.autoDeleteAt <= new Date()) continue;
@@ -598,7 +598,7 @@ publicFamily.get('/work/:id/recordings', handle(async (req, res) => {
 }));
 publicFamily.get('/recordings/:id', handle(async (req, res) => {
   if (!oid(req.params.id)) throw fail('Invalid recording.');
-  const r = await model(req.db, 'Recording', recordingSchema).findOne({ _id: req.params.id, visibleToStudent: true });
+  const r = await model(req.db, 'Recording', recordingSchema).findOne({ _id: req.params.id, visibleToStudent: true, cutState: { $exists: false } });
   if (!r || String(r.teacherId) !== String(req.teacherWorkspace.ownerId) || r.externalUrl || r.filename?.startsWith('centers/') || (r.autoDeleteAt && r.autoDeleteAt <= new Date())) return res.status(404).end();
   const allowed = r.bookingId ? await Booking(req).exists({ _id: r.bookingId, studentId: req.familyGrant.studentId, teacherId: req.teacherWorkspace.ownerId }) : r.groupClassId && await Group(req).exists({ _id: r.groupClassId, teacherId: req.teacherWorkspace.ownerId, 'enrollments.studentId': req.familyGrant.studentId });
   if (!allowed) return res.status(404).end();

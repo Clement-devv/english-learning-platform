@@ -118,7 +118,7 @@ const useS3 = () => !!process.env.S3_BUCKET;
  * a fresh presigned S3 URL, or (local disk) a stream path on this API with the access token.
  */
 export async function linkVideos(db, link, { token, accessToken, slug }) {
-  const recs = await getRecording(db).find(classFilter(link))
+  const recs = await getRecording(db).find({ ...classFilter(link), cutState: { $exists: false } })
     .select("source externalUrl title duration mimeType filename sessionId partNumber startOffset createdAt").sort({ createdAt: 1 }).lean();
   const sessions = new Map();
   for (const r of recs) {

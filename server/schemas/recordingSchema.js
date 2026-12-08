@@ -24,6 +24,10 @@ export const recordingSchema = new mongoose.Schema({
   // that share one sessionId. Older single-file recordings have no sessionId.
   sessionId:        { type: String },
   partNumber:       { type: Number, default: 1 },
+  cutState: { type: String, enum: ['processing', 'failed'] },
+  cutStarted: Date,
+  cutPreviousKey: String,
+  cutRevision: { type: Number, default: 0 },
   startOffset:      { type: Number, default: 0 }, // seconds from session start
 }, { timestamps: true });
 

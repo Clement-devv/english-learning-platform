@@ -1,3 +1,4 @@
+import RecordingCutPlayer from "../../../components/recordings/RecordingCutPlayer";
 // src/pages/teacher/tabs/RecordingsTab.jsx
 // Three-tier flow (mirrors admin RecordingsTab):
 //   1. Student list  — recordings grouped by student, with search
@@ -228,7 +229,7 @@ export default function RecordingsTab({ isDarkMode, studio = false, onVisibility
     if (!rec) return;
     if (isExternal(rec)) { openExternal(rec.externalUrl); return; } // recorded elsewhere — open the link
     try {
-      await fetchVideoUrl(rec);
+      if (!studio) await fetchVideoUrl(rec);
       setPlaying({ key: session.key, index });
     } catch { showToast("Failed to load video"); }
   };
@@ -276,12 +277,12 @@ export default function RecordingsTab({ isDarkMode, studio = false, onVisibility
         </h2>
       </div>
 
-      <div style={{ background: "#000", borderRadius: "16px", overflow: "hidden", aspectRatio: "16/9" }}>
+      {studio ? <RecordingCutPlayer key={playingRec._id} recording={playingRec} onSaved={reloadAll} onEnded={() => { if (hasNext) loadVideo(playingSession, playing.index + 1); }} /> : <div style={{ background: "#000", borderRadius: "16px", overflow: "hidden", aspectRatio: "16/9" }}>
         {/* key forces a fresh element per part; onEnded continues with the next part */}
         <video key={playingRec._id} src={videoUrls[playingRec._id]} controls autoPlay
           onEnded={() => { if (hasNext) loadVideo(playingSession, playing.index + 1); }}
           style={{ width: "100%", height: "100%", display: "block" }} />
-      </div>
+      </div>}
 
       {/* Part picker */}
       {total > 1 && (

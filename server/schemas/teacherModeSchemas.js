@@ -18,6 +18,7 @@ export const managedCenterSchema = new mongoose.Schema({
   dailyReportLastDate: String,
   weeklyReportStart: Date,
   weeklyReportLastDate: String,
+  weeklyTeacherClassesLastDate: String,
   meetingUrl: { type: String, default: '', maxlength: 1000 },
 }, { timestamps: true });
 export const teacherWorkSchema = new mongoose.Schema({

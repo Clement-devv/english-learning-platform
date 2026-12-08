@@ -1,4 +1,6 @@
 // server/routes/recordingRoutes.js
+import { randomUUID } from 'node:crypto';
+import { prepareReview, cutReview, saveCut } from '../utils/recordingCut.js';
 import express    from "express";
 import mongoose   from "mongoose";
 import multer     from "multer";
@@ -394,7 +396,7 @@ async function scopeFor(req) {
   const { role, id } = req.user;
   if (role === "teacher") return { teacherId: oid(id), ...req.modeStudentFilter };
   // Students: their own one-to-one recordings + recordings of group classes they're in, once shared
-  if (role === "student") return { visibleToStudent: true, $or: [{ studentId: oid(id) }, { groupClassId: { $in: await myGroupClassIds(req.db, id) } }] };
+  if (role === "student") return { visibleToStudent: true, cutState: { $exists: false }, $or: [{ studentId: oid(id) }, { groupClassId: { $in: await myGroupClassIds(req.db, id) } }] };
   if (role === "admin") {
     const t = req.query.teacherId;
     if (t && !mongoose.isValidObjectId(t)) return null;
@@ -563,6 +565,98 @@ router.patch("/booking/:bookingId/keep", verifyToken, async (req, res) => {
   } catch (err) { serverError(res, undefined, err); }
 });
 
+// Standalone teachers can review and edit only their own stored recordings.
+const cutWorkers = new Set();
+let preparingReviews = 0;
+async function editableRecording(req, res) {
+  if (!req.teacherWorkspace) { forbidden(res, 'Standalone workspace required'); return null; }
+  const rec = mongoose.isValidObjectId(req.params.id) && await getRecording(req.db).findOne({
+    _id: req.params.id, teacherId: req.user.id, source: { $ne: 'external' }
+  }).lean();
+  if (!rec) { notFound(res, 'Recording not found'); return null; }
+  return rec;
+}
+router.get('/:id/review', verifyToken, verifyTeacher, async (req, res, next) => {
+  let review;
+  try {
+    const rec = await editableRecording(req, res);
+    if (!rec) return;
+    if (preparingReviews >= 3) return res.status(429).json({ message: 'Other recordings are opening. Try again shortly.' });
+    preparingReviews++;
+    try { review = await prepareReview(rec, RECORDINGS_DIR); } finally { preparingReviews--; }
+    res.set('Cache-Control', 'private, no-store').type(review.type);
+    res.sendFile(review.file, err => { review.cleanup().catch(() => {}); if (err) next(err); });
+  } catch (err) { if (review) await review.cleanup(); next(err); }
+});
+
+router.get('/:id/cut', verifyToken, verifyTeacher, async (req, res, next) => {
+  try {
+    const rec = await editableRecording(req, res);
+    if (rec) res.set('Cache-Control','no-store').json({ state: rec.cutState === 'processing' && Date.now() - +rec.cutStarted > 30 * 60000 ? 'failed' : rec.cutState || 'ready', revision: rec.cutRevision || 0 });
+  } catch (err) { next(err); }
+});
+router.post('/:id/cut', verifyToken, verifyTeacher, async (req, res, next) => {
+  try {
+    const rec = await editableRecording(req, res);
+    if (!rec) return;
+    const { from, to, revision } = req.body;
+    if (![from,to].every(Number.isFinite) || from < 0 || to <= from || !Number.isInteger(revision))
+      return badRequest(res, 'Choose a valid start and end.');
+    if ((rec.cutRevision || 0) !== revision) return conflict(res, 'Recording changed. Reopen it before editing.');
+    if (cutWorkers.size) return conflict(res, 'Another cut is being saved. Try again shortly.');
+    const key = String(rec._id);
+    cutWorkers.add(key);
+    const Recording = getRecording(req.db);
+    const started = new Date();
+    let claimed;
+    try {
+      claimed = await Recording.updateOne({ _id: rec._id, filename: rec.filename, $or: [
+        { cutState: { $ne: 'processing' } }, { cutStarted: { $lt: new Date(Date.now() - 30 * 60000) } }
+      ] }, { $set: { cutState: 'processing', cutStarted: started } });
+    } catch (err) { cutWorkers.delete(key); throw err; }
+    if (!claimed.modifiedCount) { cutWorkers.delete(key); return conflict(res, 'Recording is being updated.'); }
+    const lock = { _id: rec._id, cutStarted: started };
+    async function retireSignedSource() {
+      if (!rec.filename.startsWith('centers/')) return;
+      const { s3 } = await import('../utils/s3.js');
+      const { CopyObjectCommand, DeleteObjectCommand } = await import('@aws-sdk/client-s3');
+      const Bucket = process.env.S3_BUCKET;
+      // Previously issued object URLs bypass our routes. Keep a private retry source,
+      // then remove the old object before processing or publishing a replacement.
+      if (!rec.cutPreviousKey) {
+        const key = path.posix.join(path.posix.dirname(rec.filename), randomUUID() + path.posix.extname(rec.filename));
+        await s3.send(new CopyObjectCommand({ Bucket, Key: key, CopySource: Bucket + '/' + rec.filename.split('/').map(encodeURIComponent).join('/') }));
+        const changed = await Recording.updateOne(lock, { $set: { filename: key, cutPreviousKey: rec.filename } });
+        if (!changed.modifiedCount) {
+          await s3.send(new DeleteObjectCommand({ Bucket, Key: key }));
+          throw Error('Recording changed while preparing cut');
+        }
+        rec.cutPreviousKey = rec.filename;
+        rec.filename = key;
+      }
+      await s3.send(new DeleteObjectCommand({ Bucket, Key: rec.cutPreviousKey }));
+    }
+    async function processCut() {
+      let review, newFile;
+      const discard = filename => discardUploadedFile({ key: filename, path: path.join(RECORDINGS_DIR, path.basename(filename)) });
+      try {
+        await retireSignedSource();
+        review = await prepareReview(rec, RECORDINGS_DIR);
+        const output = await cutReview(review, from, to);
+        newFile = await saveCut(output, rec, RECORDINGS_DIR);
+        const changed = await Recording.updateOne(lock, { $set: { filename: newFile, mimeType: 'video/mp4', duration: output.duration, fileSize: output.fileSize },
+          $inc: { cutRevision: 1 }, $unset: { cutState: 1, cutStarted: 1, cutPreviousKey: 1 } });
+        await discard(changed.modifiedCount ? rec.filename : newFile);
+      } catch (err) {
+        await Recording.updateOne(lock, { $set: { cutState: 'failed' } });
+        logger.error('Recording cut failed', { recording: key, error: err.message });
+      } finally { cutWorkers.delete(key); if (review) await review.cleanup(); }
+    }
+    void processCut().catch(err => logger.error('Recording cut cleanup failed', { recording: key, error: err.message }));
+    res.status(202).json({ state: 'processing' });
+  } catch (err) { next(err); }
+});
+
 // GET /api/recordings/:id/stream — stream with range support
 router.get("/:id/stream", verifyToken, async (req, res) => {
   try {
@@ -579,7 +673,7 @@ router.get("/:id/stream", verifyToken, async (req, res) => {
       (role === "teacher" && rec.teacherId.toString() === userId) ||
       (role === "student" && rec.studentId?.toString() === userId && rec.visibleToStudent) ||
       inMyGroupClass;
-    if (!allowed) return forbidden(res, "Access denied");
+    if (!allowed || (role === "student" && rec.cutState)) return forbidden(res, "Access denied");
 
     // Recorded elsewhere — hand back the saved link
     if (rec.source === "external") return res.json({ url: rec.externalUrl, external: true });

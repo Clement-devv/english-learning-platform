@@ -18,6 +18,11 @@ it('continues capturing the next part while the previous upload is pending and f
     createMediaStreamDestination() { return { stream }; }
     close() { return Promise.resolve(); }
   });
+  const micTrack = { enabled: true, stop: vi.fn() };
+  navigator.mediaDevices.getUserMedia.mockResolvedValue({
+    getTracks: () => [micTrack], getAudioTracks: () => [micTrack],
+  });
+  AudioContext.prototype.createMediaStreamSource = () => ({ connect: vi.fn() });
   const events = [];
   vi.stubGlobal('MediaRecorder', class extends EventTarget {
     static isTypeSupported(type) { return type === 'video/mp4'; }
@@ -31,9 +36,15 @@ it('continues capturing the next part while the previous upload is pending and f
   const { result, unmount } = renderHook(() => useRecording('lesson'));
   try {
     await act(async () => { await Promise.all([result.current.startRecording(), result.current.startRecording()]); });
+    act(() => result.current.toggleRecordingMic());
+    expect(micTrack.enabled).toBe(false);
+    expect(result.current.recordingMicMuted).toBe(true);
     act(() => vi.advanceTimersByTime(RECORDING_PART_SECONDS * 1000));
     expect(events).toEqual(['start', 'start', 'stop']);
     expect(result.current.isRecording).toBe(true);
+    expect(micTrack.enabled).toBe(false);
+    act(() => result.current.toggleRecordingMic());
+    expect(micTrack.enabled).toBe(true);
     expect(video.stop).not.toHaveBeenCalled();
     act(() => result.current.stopRecording());
     expect(queue.mock.calls.map(call => [call[3], call[4].partNumber])).toEqual([['.mp4', 1], ['.mp4', 2]]);

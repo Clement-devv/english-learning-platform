@@ -1,3 +1,4 @@
+import RecordingMicControl from "../components/RecordingMicControl";
 // src/pages/VideoCall.jsx
 import { useEffect, useRef, useState, useCallback, createContext, useContext } from "react";
 import AgoraRTC from "agora-rtc-sdk-ng";
@@ -147,6 +148,7 @@ export default function VideoCall({
     isRecording, uploadingRecording, recSeconds,
     recordingError, setRecordingError,
     startRecording, stopRecording, formatRecTime,
+  recordingMicMuted, toggleRecordingMic,
   } = useRecording(bookingId, { captureThisTab: true }); // Agora: record this classroom tab itself
 
   // ── Recording safety bridge ───────────────────────────────────────────────
@@ -1198,6 +1200,7 @@ export default function VideoCall({
             </div>
           )}
 
+      {userRole === "teacher" && isRecording && <RecordingMicControl muted={recordingMicMuted} onToggle={toggleRecordingMic} />}
           {/* ── Layout toggle ── */}
           <CtrlBtn onClick={() => setViewMode(v => v === 'pip' ? 'split' : 'pip')}
             label={viewMode === 'pip' ? "Split View" : "Focus View"} active>

@@ -1,3 +1,4 @@
+import RecordingMicControl from "../../components/RecordingMicControl";
 import NextClassButton from './NextClassButton';
 import { StudioDashboardButton } from './LiveStudioFrame';
 import { teacherModeKey, classroomDashboardPath } from '../../utils/teacherMode';
@@ -75,6 +76,7 @@ export default function ZoomClassroom({ classData, userRole, onLeave, zoomLink, 
     isRecording, uploadingRecording, recSeconds,
     recordingError, setRecordingError,
     startRecording, stopRecording, formatRecTime,
+  recordingMicMuted, toggleRecordingMic,
   } = useRecording(bookingId);
 
   // Auto-open Zoom for the STUDENT only on first load.
@@ -283,6 +285,7 @@ export default function ZoomClassroom({ classData, userRole, onLeave, zoomLink, 
         </div>
       </div>
 
+      {userRole === "teacher" && isRecording && <RecordingMicControl muted={recordingMicMuted} onToggle={toggleRecordingMic} />}
       {/* MANAGED STUDENT: teacher confirms attendance */}
       {core.managedStudent && (
         <div className="flex-shrink-0 mx-4 sm:mx-6 mb-2 rounded-2xl overflow-hidden shadow-sm">

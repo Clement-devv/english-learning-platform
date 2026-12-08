@@ -208,6 +208,46 @@ describe('private parent learning pages', () => {
     await Recording.deleteMany({ _id: { $in: extra.map(v => v._id) } })
     await Recording.deleteMany({ _id: { $in: [shared._id, hidden._id] } })
   })
+  it('keeps a failed recording cut private and supports retry on the same family link', async () => {
+    const db = global.__TEST_DB__.useDb(jwt.decode(teacher.token).centerId, { useCache: true })
+    const Recording = db.models.Recording
+    const filename = 'cut-test-' + new mongoose.Types.ObjectId() + '.webm'
+    const rec = await Recording.create({ teacherId: jwt.decode(teacher.token).id, studentId: student, bookingId: classId, visibleToStudent: true, filename, duration: 4 })
+    const route = '/recordings/' + rec._id
+    const familyStream = () => request(app).get(familyUrl + '/recordings/' + rec._id).query({ a: access })
+    const visible = async () => (await request(app).get(familyUrl + '/recordings').set('x-share-access', access)).body.data.some(r => String(r.id) === String(rec._id))
+    const waitState = async expected => {
+      await vi.waitFor(async () => expect((await call(teacher, 'get', route + '/cut')).body.state).toBe(expected), { timeout: 20000 })
+    }
+    const { fileURLToPath } = await import('node:url')
+    const dir = fileURLToPath(new URL('../uploads/recordings/', import.meta.url))
+    const files = await import('node:fs/promises')
+    const path = await import('node:path')
+    const { execFileSync } = await import('node:child_process')
+    try {
+      expect((await call(other, 'post', route + '/cut').send({from:1,to:2,revision:0})).status).toBe(404)
+      expect((await call(teacher, 'post', route + '/cut').send({from:1,to:2,revision:0})).status).toBe(202)
+      await waitState('failed')
+      expect(await visible()).toBe(false)
+      expect((await familyStream()).status).toBe(404)
+      // The source was unavailable. Restore it and retry the confirmed cut.
+      await files.mkdir(dir, { recursive: true })
+      execFileSync('ffmpeg', ['-v','error','-f','lavfi','-i','color=size=160x120:rate=10','-t','4','-c:v','libvpx',path.join(dir,filename)])
+      expect((await call(teacher, 'post', route + '/cut').send({from:1,to:2,revision:0})).status).toBe(202)
+      await waitState('ready')
+      const edited = await Recording.findById(rec._id)
+      expect(edited.cutRevision).toBe(1)
+      expect(edited.duration).toBeCloseTo(3, 1)
+      expect(await visible()).toBe(true)
+      expect((await familyStream()).status).toBe(200)
+      expect((await call(teacher, 'post', route + '/cut').send({from:1,to:2,revision:0})).status).toBe(409)
+    } finally {
+      const edited = await Recording.findById(rec._id)
+      for (const name of new Set([filename, edited.filename])) await files.rm(path.join(dir,name), { force: true })
+      await rec.deleteOne()
+    }
+  }, 60000)
+
   it('attaches only shared class reviews and recordings to the linked completed class', async () => {
     const db = global.__TEST_DB__.useDb(jwt.decode(teacher.token).centerId, { useCache: true })
     const { recordingSchema } = await import('../schemas/recordingSchema.js')

@@ -43,6 +43,14 @@ export function useRecording(bookingId, { captureThisTab = false } = {}) {
   const sessionRef       = useRef(null);   // { id, startedAt, nextPart }
   const partTimerRef     = useRef(null);
   const tabStreamRef     = useRef(null);
+  const [recordingMicMuted, setRecordingMicMuted] = useState(null);
+  const toggleRecordingMic = () => {
+    const tracks = micStreamRef.current?.getAudioTracks() || [];
+    if (!tracks.length) return;
+    const enabled = !tracks.some(track => track.enabled);
+    tracks.forEach(track => { track.enabled = enabled; });
+    setRecordingMicMuted(!enabled);
+  };
   const micStreamRef     = useRef(null);
   const audioCtxRef      = useRef(null);
   const recTimerRef      = useRef(null);
@@ -155,6 +163,7 @@ export function useRecording(bookingId, { captureThisTab = false } = {}) {
       setRecordingError("Class ID missing. Rejoin the class before recording.");
       return;
     }
+    setRecordingMicMuted(null);
     const attempt = {};
     pendingStart.current = attempt;
     setRecordingError(null);
@@ -212,6 +221,7 @@ export function useRecording(bookingId, { captureThisTab = false } = {}) {
         micStreamRef.current = micStream;
         const micSource = audioCtx.createMediaStreamSource(micStream);
         micSource.connect(destination);
+        setRecordingMicMuted(false);
       } catch (_) {
         // Microphone access denied or unavailable — record without it
       }
@@ -273,6 +283,8 @@ export function useRecording(bookingId, { captureThisTab = false } = {}) {
   const startExistingCapture = useCallback((capture) => {
     tabStreamRef.current = capture.tabStream;
     micStreamRef.current = capture.micStream;
+    const tracks = capture.micStream?.getAudioTracks() || [];
+    setRecordingMicMuted(tracks.length ? !tracks.some(track => track.enabled) : null);
     audioCtxRef.current = capture.audioContext;
     recordStreamRef.current = capture.recordStream;
     mimeTypeRef.current = capture.mimeType;
@@ -349,6 +361,7 @@ export function useRecording(bookingId, { captureThisTab = false } = {}) {
     `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
   return {
+    recordingMicMuted, toggleRecordingMic,
     isRecording,
     uploadingRecording,
     recSeconds,

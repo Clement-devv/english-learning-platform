@@ -9,7 +9,7 @@ import {
   buildStandaloneStatement,
 } from '../services/standaloneStatement.js';
 import { renderStandaloneStatementPdf, statementMoney } from '../utils/standaloneStatementPdf.js';
-import { dueReportDate, deliverStandaloneDailyReport, deliverWeeklyStudentCounts } from '../utils/standaloneDailyReports.js';
+import { dueReportDate, deliverWeeklyTeacherClasses, deliverStandaloneDailyReport, deliverWeeklyStudentCounts } from '../utils/standaloneDailyReports.js';
 vi.mock('../emails/core.js', () => ({
   sendEmail: vi.fn(() => {
     throw new Error('Real mail disabled in tests');
@@ -329,4 +329,25 @@ it('formats Nigeria daily email times in WAT even when the workspace previously 
   expect(send).toHaveBeenCalledOnce();
   expect(send.mock.calls[0][0].text).toContain('13:00 | Nigeria afternoon class');
   expect(send.mock.calls[0][0].text).toContain('Africa/Lagos');
+});
+
+it('emails the teacher one center report for the previous local Monday through Sunday', async () => {
+  const db = global.__TEST_DB__.useDb('weekly-teacher-history', { useCache: true });
+  const teacher = { _id: new mongoose.Types.ObjectId(), email: 'teacher@example.test', timezone: 'Africa/Lagos' };
+  const center = { _id: new mongoose.Types.ObjectId(), name: 'Test center' };
+  const booking = { managedCenterId: center._id, teacherId: teacher._id, duration: 30 };
+  await db.collection('bookings').insertMany([
+    { ...booking, scheduledTime: new Date('2026-11-15T23:00Z'), classTitle: 'Monday class', status: 'completed' },
+    { ...booking, scheduledTime: new Date('2026-11-22T21:00Z'), classTitle: 'Sunday class', status: 'missed', missedReason: 'No one joined' },
+    { ...booking, scheduledTime: new Date('2026-11-22T23:00Z'), classTitle: 'Following week', status: 'completed' },
+  ]);
+  const send = vi.fn().mockResolvedValue({ success: true });
+  const report = () => deliverWeeklyTeacherClasses(db, {}, teacher, center, new Date('2026-11-22T23:01Z'), send);
+  await report();
+  await report();
+  expect(send).toHaveBeenCalledOnce();
+  const [mail] = send.mock.calls[0];
+  expect(mail.to).toBe(teacher.email);
+  for (const phrase of ['Monday class', 'Sunday class', 'Completed classes: 1', 'Not completed: 1', 'No one joined']) expect(mail.text).toContain(phrase);
+  expect(mail.text).not.toContain('Following week');
 });

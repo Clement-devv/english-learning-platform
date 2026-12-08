@@ -298,7 +298,7 @@ async function streamVideo(req, res) {
     const { link } = found;
     if (!mongoose.isValidObjectId(req.params.recId)) return notFound(res, "Video not found");
     const rec = await getRecording(req.db).findOne({
-      _id: req.params.recId, source: { $ne: "external" },
+      _id: req.params.recId, cutState: { $exists: false }, source: { $ne: "external" },
       ...(link.bookingId ? { bookingId: link.bookingId } : { groupClassId: link.groupClassId }),
     }).select("filename mimeType").lean();
     if (!rec || !localRecordingExists(rec.filename)) return notFound(res, "Video not found");

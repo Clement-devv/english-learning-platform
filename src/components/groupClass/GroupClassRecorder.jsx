@@ -1,3 +1,4 @@
+import RecordingMicControl from "../RecordingMicControl";
 // src/components/groupClass/GroupClassRecorder.jsx
 // Teacher's recording controls for a group class — same recorder as one-to-one
 // classes (hooks/useRecording: browser share picker + the teacher's mic, saved in
@@ -17,6 +18,7 @@ export default function GroupClassRecorder({ groupClassId, dark = false, allowLi
   const {
     isRecording, uploadingRecording, recSeconds, recordingError, setRecordingError,
     startRecording, stopRecording, formatRecTime,
+  recordingMicMuted, toggleRecordingMic,
   } = useRecording(`group:${groupClassId}`, { captureThisTab });
   const [linkOpen, setLinkOpen] = useState(false);
   const [link, setLink] = useState("");
@@ -64,6 +66,7 @@ export default function GroupClassRecorder({ groupClassId, dark = false, allowLi
           </button>
         )}
       </div>
+      {isRecording && <RecordingMicControl muted={recordingMicMuted} onToggle={toggleRecordingMic} />}
       {isRecording && !dark && (
         <span style={{ fontSize: 11.5, color: "#b45309" }}>Keep this page open while recording — choose the {allowLink ? "meeting" : "class"} tab when the browser asks what to share.</span>
       )}

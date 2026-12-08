@@ -43,6 +43,7 @@ export function sendVideoFile(req, res, filePath, mimeType = "video/webm") {
   try { size = fs.statSync(filePath).size; } catch {
     return res.status(404).json({ success: false, message: "File not found" });
   }
+  res.setHeader('Cache-Control', 'private, no-store');
   const range = parseRange(req.headers.range, size);
   if (range === false) {
     res.writeHead(416, { "Content-Range": `bytes */${size}` });

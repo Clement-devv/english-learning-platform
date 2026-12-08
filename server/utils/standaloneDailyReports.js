@@ -45,61 +45,80 @@ export async function deliverStandaloneDailyReport(
   if (!center?._id) throw new Error('A center is required for daily reports');
   const date = dueReportDate(center.dailyReportLastDate, timezone, now);
   if (!date) return null;
-  return deliverOnce(db, center, date, now, async () => {
-    const name = [teacher.firstName, teacher.lastName].filter(Boolean).join(' ');
-    const { start, end } = localDayRange(date, timezone);
-    const scope = { teacherId: teacher._id, managedCenterId: center._id, scheduledTime: { $gte: start, $lt: end } };
-    const ended = { $lte: [{ $add: ['$scheduledTime', { $multiply: [{ $ifNull: ['$duration', 60] }, 60000] }] }, now] };
-    const Booking = db.models.Booking || db.model('Booking', bookingSchema);
-    const Group = db.models.GroupClass || db.model('GroupClass', groupClassSchema);
-    const Student = db.models.Student || db.model('Student', studentSchema);
-    const roster = { model: Student, match: { managedCenterId: center._id }, select: 'firstName lastName' };
-    const [bookings, groups] = await Promise.all([
-      Booking.find({ ...scope, $or: [{ status: { $in: ['completed','missed'] } }, { status: 'accepted', $expr: ended }] })
-        .select('classTitle scheduledTime duration status missedReason adminRejected adminRejectedReason studentId').populate({ ...roster, path: 'studentId' }).lean(),
-      Group.find({ ...scope, $or: [{ status: { $in: ['completed','missed'] } }, { status: { $in: ['open','full'] }, $expr: ended }] })
-        .select('title scheduledTime duration status missedReason enrollments.studentId').populate({ ...roster, path: 'enrollments.studentId' }).lean(),
-    ]);
-    const rows = [...bookings.map(r => ({ ...r, title: r.classTitle, kind: 'Individual' })), ...groups.map(r => ({ ...r, kind: 'Group' }))]
-      .sort((a,b) => a.scheduledTime - b.scheduledTime || String(a._id).localeCompare(String(b._id)));
-    const completed = rows.filter(r => r.status === 'completed' && !r.adminRejected);
-    const incomplete = rows.filter(r => r.status !== 'completed' || r.adminRejected);
-    const clock = new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: '2-digit', minute: '2-digit' });
-    const studentLine = lesson => {
-      const group = lesson.kind === 'Group';
-      const students = group ? (lesson.enrollments || []).map(e => e.studentId) : [lesson.studentId];
-      const names = students.map(s => [s?.firstName, s?.lastName].filter(Boolean).join(' ') || 'Name unavailable');
-      return (group ? 'Enrolled students: ' : 'Student: ') + (names.join(', ') || 'None listed');
-    };
-    const line = r => [clock.format(r.scheduledTime), r.title, r.kind, (r.duration || 60) + ' min', studentLine(r)].join(' | ');
-    const text = [
-      'Teacher: ' + name, '', center.name + ' | ' + date + ' (' + timezone + ')',
-      'Completed classes: ' + completed.length, 'Not completed: ' + incomplete.length, '',
-      'Completed', ...(completed.length ? completed.map(line) : ['None']), '',
-      'Not completed', ...(incomplete.length ? incomplete.map(r => line(r) + ' | ' + (r.adminRejectedReason || r.missedReason || 'Not marked as taught.')) : ['None']),
-    ].join('\n');
-    const section = (label, lessons, showReason) => {
-      const heading = p(`<strong>${label} (${lessons.length})</strong>`, { mb: 4 });
-      if (!lessons.length) return heading + p('None', { size: 14 });
-      return heading + details(lessons.map(lesson => {
-        const reason = showReason ? lesson.adminRejectedReason || lesson.missedReason || 'Not marked as taught.' : '';
-        const description = [
-          esc(lesson.title),
-          esc(studentLine(lesson)),
-          `<small>${lesson.kind} · ${esc(lesson.duration || 60)} min</small>`,
-          reason && `Reason: ${esc(reason)}`,
-        ].filter(Boolean).join('<br>');
-        return [clock.format(lesson.scheduledTime), description];
-      }));
-    };
-    const html = renderEmail({
-      centerName: center.name, eyebrow: 'Daily class report', title: 'Class history for ' + date,
-      preheader: completed.length + ' completed · ' + incomplete.length + ' not completed',
-      body: details([['Teacher', esc(name)], ['Time zone', esc(timezone)]])
-        + section('Completed', completed, false) + section('Not completed', incomplete, true),
-    });
-    return deliver({ centerName: center.name, to: standaloneMailRecipients(teacher.email, center.notificationEmail), subject: String(center.name).replace(/[\r\n]/g,' ') + ' - daily class history - ' + date, html, text });
+  return deliverOnce(db, center, date, now, () =>
+    sendClassHistory(db, teacher, center, timezone, date, date, now, deliver, false));
+}
+
+export async function deliverWeeklyTeacherClasses(db, workspace, teacher, center, now = new Date(), deliver = sendEmail) {
+  const timezone = safeTimeZone(teacher.timezone || workspace.timezone);
+  const today = localDateStr(now, timezone);
+  const monday = new Date(today + 'T00:00:00Z');
+  monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
+  const due = monday.toISOString().slice(0, 10);
+  if (center.weeklyTeacherClassesLastDate >= due || (center.createdAt && localDateStr(center.createdAt, timezone) >= due)) return null;
+  const first = new Date(+monday - 7 * 86400000).toISOString().slice(0, 10);
+  const last = new Date(+monday - 86400000).toISOString().slice(0, 10);
+  const sent = await deliverOnce(db, center, 'teacher-week:' + due, now, () =>
+    sendClassHistory(db, teacher, center, timezone, first, last, now, deliver, true));
+  return sent ? due : null;
+}
+
+async function sendClassHistory(db, teacher, center, timezone, first, last, now, deliver, weekly) {
+  const name = [teacher.firstName, teacher.lastName].filter(Boolean).join(' ');
+  const { start } = localDayRange(first, timezone);
+  const { end } = localDayRange(last, timezone);
+  const date = weekly ? first + ' – ' + last : first;
+  const scope = { teacherId: teacher._id, managedCenterId: center._id, scheduledTime: { $gte: start, $lt: end } };
+  const ended = { $lte: [{ $add: ['$scheduledTime', { $multiply: [{ $ifNull: ['$duration', 60] }, 60000] }] }, now] };
+  const Booking = db.models.Booking || db.model('Booking', bookingSchema);
+  const Group = db.models.GroupClass || db.model('GroupClass', groupClassSchema);
+  const Student = db.models.Student || db.model('Student', studentSchema);
+  const roster = { model: Student, match: { managedCenterId: center._id }, select: 'firstName lastName' };
+  const [bookings, groups] = await Promise.all([
+    Booking.find({ ...scope, $or: [{ status: { $in: ['completed','missed'] } }, { status: 'accepted', $expr: ended }] })
+      .select('classTitle scheduledTime duration status missedReason adminRejected adminRejectedReason studentId').populate({ ...roster, path: 'studentId' }).lean(),
+    Group.find({ ...scope, $or: [{ status: { $in: ['completed','missed'] } }, { status: { $in: ['open','full'] }, $expr: ended }] })
+      .select('title scheduledTime duration status missedReason enrollments.studentId').populate({ ...roster, path: 'enrollments.studentId' }).lean(),
+  ]);
+  const rows = [...bookings.map(r => ({ ...r, title: r.classTitle, kind: 'Individual' })), ...groups.map(r => ({ ...r, kind: 'Group' }))]
+    .sort((a,b) => a.scheduledTime - b.scheduledTime || String(a._id).localeCompare(String(b._id)));
+  const completed = rows.filter(r => r.status === 'completed' && !r.adminRejected);
+  const incomplete = rows.filter(r => r.status !== 'completed' || r.adminRejected);
+  const clock = new Intl.DateTimeFormat('en-GB', { timeZone: timezone,  ...(weekly && { weekday: 'short', day: 'numeric', month: 'short' }), hour: '2-digit', minute: '2-digit' });
+  const studentLine = lesson => {
+    const group = lesson.kind === 'Group';
+    const students = group ? (lesson.enrollments || []).map(e => e.studentId) : [lesson.studentId];
+    const names = students.map(s => [s?.firstName, s?.lastName].filter(Boolean).join(' ') || 'Name unavailable');
+    return (group ? 'Enrolled students: ' : 'Student: ') + (names.join(', ') || 'None listed');
+  };
+  const line = r => [clock.format(r.scheduledTime), r.title, r.kind, (r.duration || 60) + ' min', studentLine(r)].join(' | ');
+  const text = [
+    'Teacher: ' + name, '', center.name + ' | ' + date + ' (' + timezone + ')',
+    'Completed classes: ' + completed.length, 'Not completed: ' + incomplete.length, '',
+    'Completed', ...(completed.length ? completed.map(line) : ['None']), '',
+    'Not completed', ...(incomplete.length ? incomplete.map(r => line(r) + ' | ' + (r.adminRejectedReason || r.missedReason || 'Not marked as taught.')) : ['None']),
+  ].join('\n');
+  const section = (label, lessons, showReason) => {
+    const heading = p(`<strong>${label} (${lessons.length})</strong>`, { mb: 4 });
+    if (!lessons.length) return heading + p('None', { size: 14 });
+    return heading + details(lessons.map(lesson => {
+      const reason = showReason ? lesson.adminRejectedReason || lesson.missedReason || 'Not marked as taught.' : '';
+      const description = [
+        esc(lesson.title),
+        esc(studentLine(lesson)),
+        `<small>${lesson.kind} · ${esc(lesson.duration || 60)} min</small>`,
+        reason && `Reason: ${esc(reason)}`,
+      ].filter(Boolean).join('<br>');
+      return [clock.format(lesson.scheduledTime), description];
+    }));
+  };
+  const html = renderEmail({
+    centerName: center.name, eyebrow: weekly ? 'Weekly class report' : 'Daily class report', title: 'Class history for ' + date,
+    preheader: completed.length + ' completed · ' + incomplete.length + ' not completed',
+    body: details([['Teacher', esc(name)], ['Time zone', esc(timezone)]])
+      + section('Completed', completed, false) + section('Not completed', incomplete, true),
   });
+  return deliver({ centerName: center.name, to: weekly ? teacher.email : standaloneMailRecipients(teacher.email, center.notificationEmail), subject: String(center.name).replace(/[\r\n]/g,' ') + (weekly ? ' - weekly class history - ' : ' - daily class history - ') + date, html, text });
 }
 
 async function deliverOnce(db, center, date, now, send) {
@@ -197,6 +216,12 @@ export async function tickStandaloneDailyReports(now = new Date()) {
         const { ManagedCenter } = teacherModeModels(db);
         for await (const center of ManagedCenter.find({ archived: { $ne: true } }).cursor()) {
           if (stopped) break;
+          try {
+            const sent = await deliverWeeklyTeacherClasses(db, workspace, teacher, center, now);
+            if (sent) await ManagedCenter.updateOne({ _id: center._id }, { $max: { weeklyTeacherClassesLastDate: sent } });
+          } catch (error) {
+            logger.error('Teacher weekly class report failed', { center: String(center._id), error: error.message });
+          }
           try {
             const weekly = await deliverWeeklyStudentCounts(db, workspace, teacher, center, now);
             if (weekly) await ManagedCenter.updateOne({ _id: center._id }, { $set: { weeklyReportLastDate: weekly } });
