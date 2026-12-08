@@ -526,3 +526,7 @@
   justify-self: start;
   width: fit-content;
 }
+.tm-study-list { margin-block: 8px; }
+.tm-study-list summary { cursor: pointer; padding-block: 8px; }
+.tm-study-list > details { border-top: 1px solid var(--tm-line); }
+.tm-study-list > details p { margin: 4px 0 10px; }

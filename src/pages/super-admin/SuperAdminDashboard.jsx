@@ -171,6 +171,8 @@ export default function SuperAdminDashboard() {
   const [broadcasting,     setBroadcasting]     = useState(false);
   const [broadcastResult,  setBroadcastResult]  = useState(null);
   const [broadcastAudience, setBroadcastAudience] = useState('centers');
+  const [broadcastImages, setBroadcastImages] = useState([]);
+  const [imageError, setImageError] = useState('');
   const [broadcastTemplate, setBroadcastTemplate] = useState('classic');
   const [broadcastOptions, setBroadcastOptions] = useState(null);
   const [broadcastError, setBroadcastError] = useState('');
@@ -1081,10 +1083,11 @@ export default function SuperAdminDashboard() {
       body.audience = broadcastAudience;
       body.template = broadcastTemplate;
       if (broadcastTarget !== 'all') body[broadcastAudience === 'teachers' ? 'teacherId' : 'centerId'] = broadcastTarget;
-      const res  = await fetch(`${API_BASE}/super-admin/broadcast`, {
-        method: 'POST',
-        headers: { ...authHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+      const form = new FormData();
+      for (const [key, value] of Object.entries(body)) form.append(key, value);
+      for (const file of broadcastImages) form.append('images', file);
+      const res = await fetch(`${API_BASE}/super-admin/broadcast`, {
+        method: 'POST', headers: authHeaders, body: form,
       });
       const data = await res.json();
       if (data.success) setBroadcastResult(data);
@@ -1145,6 +1148,8 @@ export default function SuperAdminDashboard() {
   const go = (key) => { setTab(key); setSidebarOpen(false); window.scrollTo({ top: 0 }); };
   const openCenterManage = (c) => { setOpenCenter({ id: c._id, n: Date.now() }); go('centers'); };
   const openBroadcast = async () => {
+    setBroadcastImages([]);
+    setImageError('');
     setBroadcastModal(true);
     setBroadcastSubject('');
     setBroadcastMessage('');
@@ -1838,6 +1843,21 @@ export default function SuperAdminDashboard() {
                       <div><div style={{ color: '#fff1cd', font: '700 10px Arial, sans-serif', letterSpacing: 2 }}>E.G.O</div><div style={{ font: '21px Georgia, serif' }}>{theme[0]}</div></div>
                       <span aria-hidden="true" style={{ fontSize: 26, color: '#fff1cd' }}>{theme[1] || '✦'}</span>
                     </div>}
+                    <label>Announcement images (optional)
+                      <input type="file" multiple accept="image/jpeg,image/png,image/webp" disabled={broadcasting}
+                        onChange={e => {
+                          const files = [...e.target.files];
+                          e.target.value = '';
+                          if (files.length + broadcastImages.length > 3 || files.some(f => f.size > 3 * 1024 * 1024 || !['image/jpeg','image/png','image/webp'].includes(f.type))) {
+                            setImageError('Choose up to three JPG, PNG or WebP images, at most 3 MB each.');
+                            return;
+                          }
+                          setImageError(''); setBroadcastImages(prev => [...prev, ...files]);
+                        }} />
+                    </label>
+                    {imageError && <p role="alert">{imageError}</p>}
+                    {broadcastImages.map((file, i) => <AnnouncementImage key={i} file={file} disabled={broadcasting}
+                      onRemove={() => { setBroadcastImages(prev => prev.filter((_, n) => n !== i)); setImageError(''); }} />)}
                     {!broadcastOptions && <p role="status">{broadcastError || 'Loading announcement options…'}</p>}
                     {/* ── Subject ── */}
                     <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#6b7280', marginBottom: 5, textTransform: 'uppercase' }}>Subject *</label>
@@ -3463,4 +3483,17 @@ function buildStyles(isDark, isMobile = false, sidebarOpen = false) {
       boxShadow: '0 4px 14px rgba(14,165,233,0.35)',
     },
   };
+}
+
+function AnnouncementImage({ file, disabled, onRemove }) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    const src = URL.createObjectURL(file);
+    setUrl(src);
+    return () => URL.revokeObjectURL(src);
+  }, [file]);
+  return <figure style={{ margin: '8px 0 16px' }}>
+    {url && <img src={url} alt={file.name} style={{ maxWidth: '100%', maxHeight: 160 }} />}
+    <figcaption>{file.name} <button type="button" disabled={disabled} onClick={onRemove}>Remove</button></figcaption>
+  </figure>;
 }

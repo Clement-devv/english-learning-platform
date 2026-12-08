@@ -173,6 +173,7 @@ const deliver = async (mailOptions) => {
             filename:    a.filename,
             content:     Buffer.isBuffer(a.content) ? a.content.toString("base64") : a.content,
             ...(a.contentType && { contentType: a.contentType }),
+            ...(a.cid && { contentId: a.cid }),
           })),
         }),
       });

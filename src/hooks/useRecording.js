@@ -15,7 +15,7 @@ const newSessionId = () =>
 // options.captureThisTab — record THIS tab (the Agora classroom: video, Content,
 // Whiteboard…). Chrome / Edge then offer only "Share this tab" instead of the full
 // picker. Off for Google Meet / Zoom, whose meeting runs in another tab or app.
-export function useRecording(bookingId, { captureThisTab = false } = {}) {
+export function useRecording(bookingId, { captureThisTab = false, classFinished = false } = {}) {
   const [isRecording,    setIsRecording]    = useState(false);
   const [recSeconds,     setRecSeconds]     = useState(0);
   const [recordingError, setRecordingError] = useState(null);
@@ -264,7 +264,7 @@ export function useRecording(bookingId, { captureThisTab = false } = {}) {
     }
   }, [bookingId, startPart, schedulePartRotation, releaseStreams, captureThisTab]);
 
-  const stopRecording = useCallback(() => {
+  const finishRecording = useCallback((keepCapture) => {
     clearInterval(recTimerRef.current);
     clearTimeout(partTimerRef.current);
     setIsRecording(false);
@@ -273,12 +273,21 @@ export function useRecording(bookingId, { captureThisTab = false } = {}) {
     sessionRef.current = null;
     if (recorder?.state === "recording") {
       // Release the capture only after the last part has flushed its data
-      recorder.addEventListener("stop", releaseStreams, { once: true });
+      if (!keepCapture) recorder.addEventListener("stop", releaseStreams, { once: true });
       recorder.stop();
-    } else {
+    } else if (!keepCapture) {
       releaseStreams();
     }
   }, [releaseStreams]);
+
+  const stopRecording = useCallback(() => finishRecording(false), [finishRecording]);
+  const keepSharedTab = Boolean(handoff?.keepCapture);
+  useEffect(() => {
+    if (!classFinished) return;
+    const starting = Boolean(pendingStart.current);
+    pendingStart.current = null;
+    finishRecording(keepSharedTab && !starting);
+  }, [classFinished, keepSharedTab, finishRecording]);
 
   const startExistingCapture = useCallback((capture) => {
     tabStreamRef.current = capture.tabStream;
@@ -334,13 +343,14 @@ export function useRecording(bookingId, { captureThisTab = false } = {}) {
   }, [handoff, prepareHandoff]);
 
   useEffect(() => {
+    if (classFinished) return;
     // Defer adoption so StrictMode's rehearsal cleanup cannot consume the capture.
     const timer = setTimeout(() => {
       const capture = takeRecordingHandoff(bookingId);
       if (capture) startExistingCapture(capture);
     }, 0);
     return () => clearTimeout(timer);
-  }, [bookingId, startExistingCapture]);
+  }, [bookingId, startExistingCapture, classFinished]);
 
   useEffect(() => { stopRecordingRef.current = stopRecording; }, [stopRecording]);
 

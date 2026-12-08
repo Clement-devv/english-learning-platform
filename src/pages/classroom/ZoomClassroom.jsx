@@ -77,7 +77,7 @@ export default function ZoomClassroom({ classData, userRole, onLeave, zoomLink, 
     recordingError, setRecordingError,
     startRecording, stopRecording, formatRecTime,
   recordingMicMuted, toggleRecordingMic,
-  } = useRecording(bookingId);
+  } = useRecording(bookingId, { classFinished: Boolean(completionResult) });
 
   // Auto-open Zoom for the STUDENT only on first load.
   // The teacher already had Zoom opened from the platform selector card click,

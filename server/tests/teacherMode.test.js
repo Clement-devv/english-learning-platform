@@ -159,6 +159,17 @@ describe('private parent learning pages', () => {
     expect(view.body.data.work[0].summary).toContain('greetings')
     expect(JSON.stringify(view.body)).not.toMatch(/rateMinor|amountMinor|password|sessionToken/)
   })
+  it('shows a word list on the family page only after the teacher assigns the student', async () => {
+    const words = [{ word: 'greet', definition: 'say hello', example: 'Greet your friend.' }]
+    const list = (await call(teacher, 'post', '/vocab/lists').send({ title: 'Greetings', words })).body.list
+    const family = () => request(app).get(familyUrl).set('x-share-access', access)
+    expect((await family()).body.data.vocabulary).toEqual([])
+    expect((await call(teacher, 'post', '/vocab/lists/' + list._id + '/assign').send({ studentIds: [student] })).status).toBe(200)
+    const [shared] = (await family()).body.data.vocabulary
+    expect(shared).toMatchObject({ title: 'Greetings', words: [words[0]] })
+    expect(shared.assignedAt).toBeTruthy()
+    expect(shared).not.toHaveProperty('assignedTo')
+  })
   it('delivers parent questions, teacher replies and attendance responses', async () => {
     expect((await request(app).post(familyUrl + '/messages').set('x-share-access', access).send({ text: 'What should we practise?' })).status).toBe(200)
     expect((await call(teacher, 'get', '/messages')).body.data.some(m => m.sender === 'family' && m.readAt == null)).toBe(true)

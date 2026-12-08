@@ -592,7 +592,7 @@ router.get('/:id/review', verifyToken, verifyTeacher, async (req, res, next) => 
 router.get('/:id/cut', verifyToken, verifyTeacher, async (req, res, next) => {
   try {
     const rec = await editableRecording(req, res);
-    if (rec) res.set('Cache-Control','no-store').json({ state: rec.cutState === 'processing' && Date.now() - +rec.cutStarted > 30 * 60000 ? 'failed' : rec.cutState || 'ready', revision: rec.cutRevision || 0 });
+    if (rec) res.set('Cache-Control','no-store').json({ state: rec.cutState === 'processing' && Date.now() - +rec.cutStarted > 30 * 60000 ? 'failed' : rec.cutState || 'ready', revision: rec.cutRevision || 0, stage: rec.cutStage, range: rec.cutRange });
   } catch (err) { next(err); }
 });
 router.post('/:id/cut', verifyToken, verifyTeacher, async (req, res, next) => {
@@ -612,7 +612,7 @@ router.post('/:id/cut', verifyToken, verifyTeacher, async (req, res, next) => {
     try {
       claimed = await Recording.updateOne({ _id: rec._id, filename: rec.filename, $or: [
         { cutState: { $ne: 'processing' } }, { cutStarted: { $lt: new Date(Date.now() - 30 * 60000) } }
-      ] }, { $set: { cutState: 'processing', cutStarted: started } });
+      ] }, { $set: { cutState: 'processing', cutStarted: started, cutStage: 'preparing', cutRange: { from, to } } });
     } catch (err) { cutWorkers.delete(key); throw err; }
     if (!claimed.modifiedCount) { cutWorkers.delete(key); return conflict(res, 'Recording is being updated.'); }
     const lock = { _id: rec._id, cutStarted: started };
@@ -642,10 +642,12 @@ router.post('/:id/cut', verifyToken, verifyTeacher, async (req, res, next) => {
       try {
         await retireSignedSource();
         review = await prepareReview(rec, RECORDINGS_DIR);
+        await Recording.updateOne(lock, { $set: { cutStage: 'cutting' } });
         const output = await cutReview(review, from, to);
+        await Recording.updateOne(lock, { $set: { cutStage: 'saving' } });
         newFile = await saveCut(output, rec, RECORDINGS_DIR);
         const changed = await Recording.updateOne(lock, { $set: { filename: newFile, mimeType: 'video/mp4', duration: output.duration, fileSize: output.fileSize },
-          $inc: { cutRevision: 1 }, $unset: { cutState: 1, cutStarted: 1, cutPreviousKey: 1 } });
+          $inc: { cutRevision: 1 }, $unset: { cutState: 1, cutStarted: 1, cutPreviousKey: 1, cutStage: 1, cutRange: 1 } });
         await discard(changed.modifiedCount ? rec.filename : newFile);
       } catch (err) {
         await Recording.updateOne(lock, { $set: { cutState: 'failed' } });

@@ -50,10 +50,10 @@ export default function VocabTab({ students, isDarkMode, studio = false }) {
     const validWords = form.words.filter(w => w.word.trim() && w.definition.trim());
     if (validWords.length === 0) return showToast("Add at least one complete word");
     try {
-      await api.post("/vocab/lists", { title: form.title, description: form.description, words: validWords });
+      const { data } = await api.post("/vocab/lists", { title: form.title, description: form.description, words: validWords });
       showToast("List created!");
       setForm({ title: "", description: "", words: [{ word: "", definition: "", example: "" }] });
-      setView("lists");
+      if (studio) openAssign(data.list); else setView("lists");
       fetchLists();
     } catch (e) { showToast(e.response?.data?.message || "Failed to create list"); }
   };
@@ -71,7 +71,7 @@ export default function VocabTab({ students, isDarkMode, studio = false }) {
   // ── Assign list ────────────────────────────────────────────────────────────
   const openAssign = (list) => {
     const already = (list.assignedTo || []).map(a => a.studentId?._id || a.studentId);
-    setSelectedStu(already);
+    setSelectedStu(studio ? [] : already);
     setAssignTarget(list);
     setView("assign");
   };
@@ -154,13 +154,14 @@ export default function VocabTab({ students, isDarkMode, studio = false }) {
           ? <p style={{ color: col.muted, fontSize: "14px", margin: 0 }}>No students assigned to you yet.</p>
           : students.map(s => {
               const id = s._id || s.id;
-              const checked = selectedStu.includes(id);
+              const assigned = studio && assignTarget.assignedTo?.some(a => (a.studentId?._id || a.studentId) === id);
+              const checked = assigned || selectedStu.includes(id);
               return (
-                <button key={id} onClick={() => toggleStu(id)} style={{ display: "flex", alignItems: "center", gap: "12px", padding: "10px 14px", borderRadius: "10px", border: `1.5px solid ${checked ? col.accent : col.border}`, background: checked ? (isDarkMode ? "color-mix(in srgb, var(--as-accent, #6366f1) 15%, transparent)" : "color-mix(in srgb, var(--as-accent, #6366f1) 8%, transparent)") : "transparent", cursor: "pointer", textAlign: "left" }}>
+                <button key={id} disabled={assigned} aria-pressed={Boolean(checked)} onClick={() => toggleStu(id)} style={{ display: "flex", alignItems: "center", gap: "12px", padding: "10px 14px", borderRadius: "10px", border: `1.5px solid ${checked ? col.accent : col.border}`, background: checked ? (isDarkMode ? "color-mix(in srgb, var(--as-accent, #6366f1) 15%, transparent)" : "color-mix(in srgb, var(--as-accent, #6366f1) 8%, transparent)") : "transparent", cursor: "pointer", textAlign: "left" }}>
                   <div style={{ width: "22px", height: "22px", borderRadius: "6px", border: `2px solid ${checked ? col.accent : col.border}`, background: checked ? col.accent : "transparent", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
                     {checked && <Check size={13} color="#fff" />}
                   </div>
-                  <span style={{ fontSize: "14px", fontWeight: 600, color: col.text }}>{s.firstName} {s.lastName}</span>
+                  <span style={{ fontSize: "14px", fontWeight: 600, color: col.text }}>{s.firstName} {s.lastName}{assigned && " · Already assigned"}</span>
                 </button>
               );
             })

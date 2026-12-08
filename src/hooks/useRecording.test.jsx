@@ -33,7 +33,7 @@ it('continues capturing the next part while the previous upload is pending and f
       this.onstop(); this.dispatchEvent(new Event('stop'));
     }
   });
-  const { result, unmount } = renderHook(() => useRecording('lesson'));
+  const { result, unmount, rerender } = renderHook(({ finished }) => useRecording('lesson', { classFinished: finished }), { initialProps: { finished: false } });
   try {
     await act(async () => { await Promise.all([result.current.startRecording(), result.current.startRecording()]); });
     act(() => result.current.toggleRecordingMic());
@@ -46,7 +46,8 @@ it('continues capturing the next part while the previous upload is pending and f
     act(() => result.current.toggleRecordingMic());
     expect(micTrack.enabled).toBe(true);
     expect(video.stop).not.toHaveBeenCalled();
-    act(() => result.current.stopRecording());
+    rerender({ finished: true });
+    expect(result.current.isRecording).toBe(false);
     expect(queue.mock.calls.map(call => [call[3], call[4].partNumber])).toEqual([['.mp4', 1], ['.mp4', 2]]);
     expect(video.stop).toHaveBeenCalledOnce();
   } finally { unmount(); delete navigator.mediaDevices; }
@@ -73,12 +74,15 @@ it('files the old recording before transferring capture and starts a separate se
     }
   });
   const { ClassHandoffContext } = await import('../pages/classroom/ClassHandoffContext');
-  const handoff = { recorder: { current: null } };
+  const handoff = { keepCapture: true, recorder: { current: null } };
   const wrapper = ({ children }) => <ClassHandoffContext.Provider value={handoff}>{children}</ClassHandoffContext.Provider>;
-  const first = renderHook(() => useRecording('first'), { wrapper });
+  const first = renderHook(({ finished }) => useRecording('first', { classFinished: finished }), { wrapper, initialProps: { finished: false } });
   let second;
   try {
     await act(async () => { await first.result.current.startRecording(); });
+    first.rerender({ finished: true });
+    expect(first.result.current.isRecording).toBe(false);
+    expect(queue).toHaveBeenCalledTimes(1);
     let transferred = false, transfer;
     await act(async () => { transfer = handoff.recorder.current.prepareHandoff('second', true).then(() => { transferred = true; }); });
     expect(transferred).toBe(false);

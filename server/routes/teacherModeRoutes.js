@@ -1,3 +1,4 @@
+import { vocabListSchema } from '../schemas/vocabListSchema.js';
 import { standaloneBoardRoutes } from './boardRoutes.js';
 import { localDateStr, localDayRange, safeTimeZone } from '../utils/dailyClassReport.js';
 import { withStandaloneFooter } from '../emails/standaloneFooter.js';
@@ -526,9 +527,13 @@ publicFamily.get('/', handle(async (req, res) => {
     Booking(req).find({ ...manualFilter, studentId }).select('classTitle scheduledTime completedAt').sort({ completedAt: -1 }).lean(),
     Group(req).find({ ...manualFilter, 'enrollments.studentId': studentId }).select('title scheduledTime completedAt').sort({ completedAt: -1 }).lean(),
   ]);
+  const lists = await model(db, 'VocabList', vocabListSchema).find({ teacherId: req.teacherWorkspace.ownerId, 'assignedTo.studentId': studentId })
+    .select({ title: 1, words: 1, assignedTo: { $elemMatch: { studentId: s._id } } }).lean();
+  const vocabulary = lists.map(list => ({ id: list._id, title: list.title, words: list.words, assignedAt: list.assignedTo?.[0]?.assignedAt }))
+    .sort((a,b) => new Date(b.assignedAt || 0) - new Date(a.assignedAt || 0));
   const manualCompletions = recent.flat().sort((a, b) => b.completedAt - a.completedAt);
   const used = await usedClassCounts(req.db, [studentId]);
-  result(res, { manualCompletions, student: { classesUsed: used.get(String(studentId)) || 0, firstName: s.firstName, lastName: s.lastName, managedCenterId: s.managedCenterId, classesRemaining: s.standaloneClassTracking || s.prepaidCredits ? Math.max(0, s.classCredits || 0) : null }, center: c?.name, teacher: teacherName, work: publicWork, activities, messages: await list(M.TeacherConversation.find({ studentId })) });
+  result(res, { manualCompletions, vocabulary, student: { id: s._id, classesUsed: used.get(String(studentId)) || 0, firstName: s.firstName, lastName: s.lastName, managedCenterId: s.managedCenterId, classesRemaining: s.standaloneClassTracking || s.prepaidCredits ? Math.max(0, s.classCredits || 0) : null }, center: c?.name, teacher: teacherName, work: publicWork, activities, messages: await list(M.TeacherConversation.find({ studentId })) });
 }));
 publicFamily.get('/work', handle(async (req, res) => {
   const page = Math.max(1, Math.min(parseInt(req.query.page, 10) || 1, 100000));

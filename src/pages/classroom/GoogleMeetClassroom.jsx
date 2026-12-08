@@ -72,7 +72,7 @@ export default function GoogleMeetClassroom({ classData, userRole, onLeave, goog
     recordingError, setRecordingError,
     startRecording, stopRecording, formatRecTime,
   recordingMicMuted, toggleRecordingMic,
-  } = useRecording(bookingId);
+  } = useRecording(bookingId, { classFinished: Boolean(completionResult) });
 
   // Auto-open Google Meet for the STUDENT only on first load.
   // The teacher already opened Meet from the platform selector card click.

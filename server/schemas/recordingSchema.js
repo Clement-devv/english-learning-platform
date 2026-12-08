@@ -25,6 +25,8 @@ export const recordingSchema = new mongoose.Schema({
   sessionId:        { type: String },
   partNumber:       { type: Number, default: 1 },
   cutState: { type: String, enum: ['processing', 'failed'] },
+  cutStage: String,
+  cutRange: { from: Number, to: Number },
   cutStarted: Date,
   cutPreviousKey: String,
   cutRevision: { type: Number, default: 0 },

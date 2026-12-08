@@ -17,6 +17,11 @@ it('starts review at zero, previews a middle cut, and saves only after confirmat
     Object.defineProperty(video, 'duration', {value:60});
     fireEvent.loadedMetadata(video);
     expect(video.currentTime).toBe(0);
+    expect(video.playbackRate).toBe(1);
+    for (const rate of [2, 3]) {
+      fireEvent.change(screen.getByLabelText('Preview speed'), {target:{value:String(rate)}});
+      expect(video.playbackRate).toBe(rate);
+    }
     fireEvent.click(screen.getByText('Trim recording'));
     fireEvent.change(screen.getByLabelText('Cut end'), {target:{value:'25'}});
     fireEvent.change(screen.getByLabelText('Cut start'), {target:{value:'10'}});
@@ -26,9 +31,13 @@ it('starts review at zero, previews a middle cut, and saves only after confirmat
     expect(video.currentTime).toBe(25);
     fireEvent.click(screen.getByText('Save'));
     expect(api.post).not.toHaveBeenCalled();
-    api.get.mockResolvedValue({data:{state:'processing'}});
+    api.get.mockResolvedValueOnce({data:{state:'failed',range:{from:10,to:25}}}).mockResolvedValue({data:{state:'processing',stage:'cutting'}});
     fireEvent.click(screen.getByText('Save cut'));
     expect(api.post).toHaveBeenCalledWith('/recordings/r1/cut', {from:10,to:25,revision:0});
-    await screen.findByText(/Saving cut/);
+    fireEvent.click(await screen.findByRole('button', { name: /Retry save/ }));
+    expect(api.post).toHaveBeenCalledTimes(2);
+    expect(api.post).toHaveBeenLastCalledWith('/recordings/r1/cut', {from:10,to:25,revision:0});
+    await screen.findByText(/Removing selected section/);
+    expect(screen.getByRole('progressbar')).toHaveAttribute('value','1');
   } finally { view.unmount(); create.mockRestore(); revoke.mockRestore(); }
 });

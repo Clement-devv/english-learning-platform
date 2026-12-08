@@ -1776,7 +1776,13 @@ router.get('/broadcast/options', verifySuperAdmin, async (_req, res) => {
   } catch { serverError(res); }
 });
 // POST /api/super-admin/broadcast — email all active centers, or a specific one
-router.post('/broadcast', verifySuperAdmin, emailLimiter, validateBroadcast, async (req, res) => {
+const announcementUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { files: 3, fileSize: 3 * 1024 * 1024, fields: 8, parts: 12, fieldSize: 50000 },
+}).array('images', 3);
+
+router.post('/broadcast', verifySuperAdmin, emailLimiter, (req, res, next) =>
+  announcementUpload(req, res, err => err ? badRequest(res, 'Choose up to three images, at most 3 MB each.') : next()), validateBroadcast, async (req, res) => {
   try {
     const { subject, message, centerId, teacherId, audience = 'centers', template = 'classic' } = req.body;
     if (!['teachers', 'centers'].includes(audience) || !Object.hasOwn(broadcastThemes, template))
@@ -1790,6 +1796,24 @@ router.post('/broadcast', verifySuperAdmin, emailLimiter, validateBroadcast, asy
       : (await Center.find({ status: 'active', ...(centerId && { _id: centerId }) }).select('centerName adminEmail').lean())
         .map(c => ({ name: c.centerName + ' Admin', email: c.adminEmail }));
     if (!recipients.length) return badRequest(res, 'No active recipients found');
+    const attachments = [];
+    if (req.files?.length) {
+      const { default: sharp } = await import('sharp');
+      try {
+        for (const file of req.files) {
+          const image = sharp(file.buffer, { limitInputPixels: 24000000 });
+          const { format } = await image.metadata();
+          if (!['jpeg', 'png', 'webp'].includes(format)) throw new Error('Unsupported image');
+          const content = await image.rotate().resize({ width: 1200, height: 1600, fit: 'inside', withoutEnlargement: true })
+            .flatten({ background: '#fff' }).jpeg({ quality: 85 }).toBuffer();
+          attachments.push({ filename: 'announcement-' + (attachments.length + 1) + '.jpg', content,
+            contentType: 'image/jpeg', cid: crypto.randomUUID() + '@announcement', contentDisposition: 'inline' });
+        }
+      } catch { return badRequest(res, 'Use a readable JPG, PNG or WebP image under 24 megapixels.'); }
+    }
+    const gallery = attachments.map((a, i) =>
+      `<p><img src="cid:${a.cid}" alt="Announcement image ${i + 1}" width="520" style="display:block;width:100%;max-width:520px;height:auto"></p>`
+    ).join('');
     const [heading, symbol, color] = broadcastThemes[template];
     let sent = 0, failed = 0;
     for (let offset = 0; offset < recipients.length; offset += 10) {
@@ -1797,11 +1821,11 @@ router.post('/broadcast', verifySuperAdmin, emailLimiter, validateBroadcast, asy
         try {
           const delivery = await sendEmail({
             centerName: 'E.G.O',
-            to: recipient.email, subject: subject.trim(),
+            to: recipient.email, subject: subject.trim(), attachments,
             html: `<div style="max-width:580px;margin:auto;font:16px/1.6 Arial,sans-serif;color:#24332e">
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="${color}" style="border-radius:12px;border-bottom:3px solid #d8b574"><tr><td style="padding:14px 18px;color:white"><span style="font:700 10px Arial,sans-serif;letter-spacing:2px;color:#fff1cd">E.G.O</span><br><span style="font:normal 21px Georgia,serif">${heading}</span></td><td align="right" style="padding:12px 18px;color:#fff1cd;font-size:26px" aria-hidden="true">${symbol || '✦'}</td></tr></table>
               <div style="padding:20px 24px;border:1px solid #dde3df"><p>Dear ${escHtml(recipient.name)},</p>
-              <p>${escHtml(message.trim()).replace(/\r?\n/g, '<br>')}</p><p>— The E.G.O Team</p></div></div>`,
+              <p>${escHtml(message.trim()).replace(/\r?\n/g, '<br>')}</p>${gallery}<p>— The E.G.O Team</p></div></div>`,
           });
           if (delivery?.success && !delivery.skipped) sent++;
           else failed++;
