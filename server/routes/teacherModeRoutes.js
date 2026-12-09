@@ -42,6 +42,7 @@ import { encrypt, decrypt } from '../utils/fieldEncryption.js';
 import { linkExpiresAt } from '../utils/shareLink.js';
 import { sendEmail } from '../emails/core.js';
 import logger from '../utils/logger.js';
+import { sendSeekableReview } from '../utils/recordingReviewCache.js';
 import { sendVideoFile } from '../utils/videoFile.js';
 import { getPresignedUrl } from '../utils/s3.js';
 import path from 'node:path';
@@ -429,12 +430,12 @@ publicFamily.get('/schedule/:id/materials', handle(async (req, res) => {
   const files = [];
   for (const r of recordings) {
     if (r.autoDeleteAt && r.autoDeleteAt <= new Date()) continue;
-    files.push({ id: r._id, title: r.title || 'Class recording', source: r.source, sessionId: r.sessionId, partNumber: r.partNumber, startOffset: r.startOffset, duration: r.duration, url: r.externalUrl || (r.filename?.startsWith('centers/') ? await getPresignedUrl(r.filename, 10800) : null), local: !r.externalUrl && !r.filename?.startsWith('centers/') });
+    files.push({ id: r._id, title: r.title, classId: lesson._id, classTitle: lesson.classTitle || lesson.title, classDate: lesson.scheduledTime, createdAt: r.createdAt, source: r.source, sessionId: r.sessionId, partNumber: r.partNumber, startOffset: r.startOffset, duration: r.duration, url: r.externalUrl || (r.filename?.startsWith('centers/') ? await getPresignedUrl(r.filename, 10800) : null), local: !r.externalUrl && !r.filename?.startsWith('centers/') });
   }
   if (!files.length && sharedLink?.shareLink?.tokenEnc) {
     const expires = await recordingLinkExpiry(req.db, sharedLink);
     if (expires && expires > new Date()) {
-      try { files.push({ id: sharedLink._id, title: 'Shared class recording', source: 'external', url: `${front()}/rv/${decrypt(sharedLink.shareLink.tokenEnc)}?workspace=${encodeURIComponent(req.teacherWorkspace.key)}`, local: false }); } catch { /* An unreadable token is not shareable. */ }
+      try { files.push({ id: sharedLink._id, title: lesson.classTitle || lesson.title, classDate: lesson.scheduledTime, source: 'external', url: `${front()}/rv/${decrypt(sharedLink.shareLink.tokenEnc)}?workspace=${encodeURIComponent(req.teacherWorkspace.key)}`, local: false }); } catch { /* An unreadable token is not shareable. */ }
     }
   }
   result(res, { review: lesson.status === 'completed' && !lesson.adminRejected ? update?.summary || '' : '', recordings: files });
@@ -568,24 +569,27 @@ publicFamily.post('/work/:id/attendance', handle(async (req, res) => {
 }));
 publicFamily.get('/recordings', handle(async (req, res) => {
   const studentId = req.familyGrant.studentId, teacherId = req.teacherWorkspace.ownerId;
-  const [bookingIds, groupIds] = await Promise.all([
-    Booking(req).distinct('_id', { studentId, teacherId }),
-    Group(req).distinct('_id', { teacherId, 'enrollments.studentId': studentId }),
+  const [bookings, groups] = await Promise.all([
+    Booking(req).find({ studentId, teacherId }).select('classTitle scheduledTime').lean(),
+    Group(req).find({ teacherId, 'enrollments.studentId': studentId }).select('title scheduledTime').lean(),
   ]);
+  const bookingIds = bookings.map(b => b._id), groupIds = groups.map(g => g._id);
+  const lessons = new Map([...bookings, ...groups].map(lesson => [String(lesson._id), lesson]));
   const Recording = model(req.db, 'Recording', recordingSchema);
   const filter = { teacherId, visibleToStudent: true, cutState: { $exists: false }, $or: [{ bookingId: { $in: bookingIds } }, { groupClassId: { $in: groupIds } }], $and: [{ $or: [{ autoDeleteAt: { $exists: false } }, { autoDeleteAt: null }, { autoDeleteAt: { $gt: new Date() } }] }] };
   const paged = req.query.page !== undefined;
   let hasMore = false, recordings;
   if (paged) {
     const page = Math.max(1, Math.min(parseInt(req.query.page, 10) || 1, 100000));
-    const groups = await Recording.aggregate([{ $match: filter }, { $sort: { createdAt: -1, _id: -1 } }, { $group: { _id: { $cond: [{ $ifNull: ['$sessionId', false] }, { $concat: ['session:', '$sessionId'] }, { $concat: ['file:', { $toString: '$_id' }] }] }, newest: { $first: '$createdAt' }, newestId: { $first: '$_id' }, parts: { $push: '$$ROOT' } } }, { $sort: { newest: -1, newestId: -1 } }, { $skip: (page - 1) * 2 }, { $limit: 3 }]);
+    const groups = await Recording.aggregate([{ $match: filter }, { $sort: { createdAt: -1, _id: -1 } }, { $group: { _id: { $ifNull: ['$bookingId', '$groupClassId'] }, newest: { $first: '$createdAt' }, newestId: { $first: '$_id' }, parts: { $push: '$$ROOT' } } }, { $sort: { newest: -1, newestId: -1 } }, { $skip: (page - 1) * 2 }, { $limit: 3 }]);
     hasMore = groups.length > 2;
     recordings = groups.slice(0, 2).flatMap(g => g.parts);
   } else recordings = await Recording.find(filter).select('title filename externalUrl source createdAt autoDeleteAt bookingId groupClassId sessionId partNumber startOffset duration').sort({ createdAt: -1, _id: -1 }).limit(100).lean();
   const files = [];
   for (const r of recordings) {
     if (r.autoDeleteAt && r.autoDeleteAt <= new Date()) continue;
-    files.push({ id: r._id, title: r.title || 'Class recording', source: r.source, sessionId: r.sessionId, partNumber: r.partNumber, startOffset: r.startOffset, duration: r.duration, createdAt: r.createdAt, url: r.externalUrl || (r.filename?.startsWith('centers/') ? await getPresignedUrl(r.filename, 10800) : null), local: !r.externalUrl && !r.filename?.startsWith('centers/') });
+    const lesson = lessons.get(String(r.bookingId || r.groupClassId));
+    files.push({ id: r._id, title: r.title, classId: r.bookingId || r.groupClassId, classTitle: lesson?.classTitle || lesson?.title, classDate: lesson?.scheduledTime, source: r.source, sessionId: r.sessionId, partNumber: r.partNumber, startOffset: r.startOffset, duration: r.duration, createdAt: r.createdAt, url: r.externalUrl || (r.filename?.startsWith('centers/') ? await getPresignedUrl(r.filename, 10800) : null), local: !r.externalUrl && !r.filename?.startsWith('centers/') });
   }
   result(res, paged ? { items: files, hasMore } : files);
 }));
@@ -604,10 +608,12 @@ publicFamily.get('/work/:id/recordings', handle(async (req, res) => {
 publicFamily.get('/recordings/:id', handle(async (req, res) => {
   if (!oid(req.params.id)) throw fail('Invalid recording.');
   const r = await model(req.db, 'Recording', recordingSchema).findOne({ _id: req.params.id, visibleToStudent: true, cutState: { $exists: false } });
-  if (!r || String(r.teacherId) !== String(req.teacherWorkspace.ownerId) || r.externalUrl || r.filename?.startsWith('centers/') || (r.autoDeleteAt && r.autoDeleteAt <= new Date())) return res.status(404).end();
+  if (!r || String(r.teacherId) !== String(req.teacherWorkspace.ownerId) || r.externalUrl || (r.autoDeleteAt && r.autoDeleteAt <= new Date())) return res.status(404).end();
   const allowed = r.bookingId ? await Booking(req).exists({ _id: r.bookingId, studentId: req.familyGrant.studentId, teacherId: req.teacherWorkspace.ownerId }) : r.groupClassId && await Group(req).exists({ _id: r.groupClassId, teacherId: req.teacherWorkspace.ownerId, 'enrollments.studentId': req.familyGrant.studentId });
   if (!allowed) return res.status(404).end();
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../uploads/recordings');
+  if (req.query.review === '1') return sendSeekableReview(res, req.teacherWorkspace.key, r, root);
+  if (r.filename?.startsWith('centers/')) return res.sendStatus(404);
   return sendVideoFile(req, res, path.join(root, path.basename(r.filename)), r.mimeType || 'video/webm');
 }));
 router.use('/family/:token', publicFamily);
@@ -765,8 +771,17 @@ app.get('/work', handle(async (req, res) => {
 // Serialize scheduling within this workspace, including requests from other API
 // workers. Every class creation below holds this short-lived master-DB lease.
 app.use('/work', (req, res, next) => { if (!['POST', 'PATCH', 'DELETE'].includes(req.method)) return next(); (async () => {
-  const lock = token(), now = new Date();
-  const acquired = await TeacherWorkspace.findOneAndUpdate({ _id: req.teacherWorkspace._id, $or: [{ scheduleLockUntil: { $lt: now } }, { scheduleLockUntil: null }] }, { $set: { scheduleLock: lock, scheduleLockUntil: new Date(+now + 30000) } });
+  const lock = token();
+  const acquire = () => {
+    const now = new Date();
+    return TeacherWorkspace.findOneAndUpdate({ _id: req.teacherWorkspace._id, $or: [{ scheduleLockUntil: { $lt: now } }, { scheduleLockUntil: null }] }, { $set: { scheduleLock: lock, scheduleLockUntil: new Date(+now + 30000) } });
+  };
+  let acquired = await acquire();
+  if (!acquired) {
+    // A preceding response can reach the browser before its lease release reaches MongoDB.
+    await new Promise(resolve => setTimeout(resolve, 100));
+    acquired = await acquire();
+  }
   if (!acquired) return res.status(409).json({ success: false, message: 'Another lesson is being saved. Please retry.' });
   req.scheduleLease = lock;
   const release = () => TeacherWorkspace.updateOne({ _id: req.teacherWorkspace._id, scheduleLock: lock }, { $unset: { scheduleLock: '', scheduleLockUntil: '' } }).catch(() => {});

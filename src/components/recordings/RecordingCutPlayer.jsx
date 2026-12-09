@@ -1,3 +1,4 @@
+import { needsSeekablePreview } from './needsSeekablePreview';
 import { modeBase } from '../../pages/teacher-mode/client';
 import { useEffect, useRef, useState } from 'react';
 import api from '../../api';
@@ -93,7 +94,25 @@ export default function RecordingCutPlayer({ recording, onEnded, onSaved }) {
         setSrc('');
         setError('This recording could not be played.');
       }}
-      onLoadedMetadata={e => { e.currentTarget.playbackRate = speed; const d = e.currentTarget.duration; if (Number.isFinite(d)) { if (resumeAt.current) { e.currentTarget.currentTime = Math.min(d, resumeAt.current); resumeAt.current = 0; } setDuration(d); setFrom(0); setTo(Math.min(1, d)); } }}
+      onLoadedMetadata={e => {
+        const player = e.currentTarget;
+        const d = player.duration;
+        const expected = Number(recording.duration);
+        const missingDuration = !Number.isFinite(d) || d <= 0;
+        if (!accurate && needsSeekablePreview(d, expected)) {
+          prepare(false);
+          return;
+        }
+        player.playbackRate = speed;
+        if (missingDuration) return;
+        if (resumeAt.current) {
+          player.currentTime = Math.min(d, resumeAt.current);
+          resumeAt.current = 0;
+        }
+        setDuration(d);
+        setFrom(0);
+        setTo(Math.min(1, d));
+      }}
       onTimeUpdate={e => { const v = e.currentTarget; if (preview.current && v.currentTime >= from && v.currentTime < to) v.currentTime = to; }}
       onEnded={() => { if (!editing && !busy) onEnded(); preview.current = false; }} />}
     {src && <label>Preview speed
@@ -115,7 +134,10 @@ export default function RecordingCutPlayer({ recording, onEnded, onSaved }) {
       {state === 'failed' && retryRange && <button onClick={() => save(retryRange)}>Retry save · {clock(retryRange.from)} – {clock(retryRange.to)}</button>}
       {state === 'failed' && !error && <p role="alert">The cut failed. This part stays hidden from families until a cut is saved.</p>}
       {!editing && src && <button onClick={() => prepare(true)}>{state === 'failed' ? 'Retry cut' : 'Trim recording'}</button>}
-      {!accurate && src && <button onClick={() => prepare(false)}>Prepare for accurate seeking</button>}
+      {!accurate && src && <span className="accurate-viewing-control">
+        <button type="button" aria-describedby={'viewing-help-' + recording._id} onClick={() => prepare(false)}>Prepare for accurate viewing</button>
+        <span role="tooltip" id={'viewing-help-' + recording._id}>Use this if the timer looks wrong or the slider skips when you jump to a moment in the recording.</span>
+      </span>}
       {editing && accurate && src && duration > 0 && <fieldset disabled={confirm}>
         <legend>Remove this section</legend>
         <p>{clock(from)} – {clock(to)} · {clock(to - from)} to remove</p>

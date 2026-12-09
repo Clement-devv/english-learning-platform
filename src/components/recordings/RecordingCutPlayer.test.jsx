@@ -4,6 +4,23 @@ import RecordingCutPlayer from './RecordingCutPlayer';
 import api from '../../api';
 
 vi.mock('../../api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
+it.each([Infinity, 1])('automatically prepares a first preview with duration %s for a 60-second part', async duration => {
+  api.get.mockResolvedValueOnce({ data: { url: 'https://example.test/stream' } })
+    .mockResolvedValueOnce({ data: new Blob(['seekable']) });
+  const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:seekable');
+  const view = render(<RecordingCutPlayer recording={{ _id: 'part', duration: 60 }} />);
+  try {
+    const player = await waitFor(() => {
+      const el = view.container.querySelector('video');
+      expect(el).toBeTruthy();
+      return el;
+    });
+    player.pause = vi.fn();
+    Object.defineProperty(player, 'duration', { value: duration });
+    fireEvent.loadedMetadata(player);
+    await waitFor(() => expect(view.container.querySelector('video')).toHaveAttribute('src', 'blob:seekable'));
+  } finally { view.unmount(); create.mockRestore(); api.get.mockClear(); }
+});
 it('starts review at zero, previews a middle cut, and saves only after confirmation', async () => {
   api.get.mockResolvedValueOnce({ data: { url: 'https://example.test/private-stream' } }).mockResolvedValue({ data: new Blob(['fixture']) });
   api.post.mockResolvedValue({ data: { state: 'processing' } });

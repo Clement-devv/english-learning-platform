@@ -14,6 +14,18 @@ function retire(entry) {
   entry.retired = true;
   if (!entry.users && entry.review) void entry.review.cleanup().catch(() => {});
 }
+// The route verifies the family grant or share link before serving each range.
+export async function sendSeekableReview(res, workspace, recording, directory) {
+  const lease = await acquireReview(workspace, recording, directory);
+  try {
+    if (res.destroyed) return;
+    res.set('Cache-Control', 'private, no-store').type(lease.review.type);
+    await new Promise((resolve, reject) => res.sendFile(lease.review.file, err => err ? reject(err) : resolve()));
+  } finally {
+    lease.release();
+  }
+}
+
 export async function acquireReview(workspace, rec, directory) {
   const key = JSON.stringify([workspace, String(rec._id), rec.filename, rec.cutRevision || 0]);
   let entry = entries.get(key);

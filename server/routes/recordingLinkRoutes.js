@@ -27,10 +27,11 @@ import {
 } from "../utils/shareLink.js";
 import {
   getRecordingLink, loadCenterSettings, loadClass, getOrCreateLink, linkExpiry, linkVideos,
-  emailLink, teacherShownName, localRecordingPath, localRecordingExists,
+  RECORDINGS_DIR, emailLink, teacherShownName, localRecordingPath, localRecordingExists,
 } from "../utils/recordingLinks.js";
 import { toStr } from "../utils/inputSanitizer.js";
 import { FAMILY_EMAIL_KINDS, prefCounts, setCenterPref } from "../utils/familyEmailPrefs.js";
+import { sendSeekableReview } from '../utils/recordingReviewCache.js';
 import { sendVideoFile } from "../utils/videoFile.js";
 import logger from "../utils/logger.js";
 import { ok, badRequest, forbidden, notFound, serverError } from "../utils/apiResponse.js";
@@ -300,7 +301,8 @@ async function streamVideo(req, res) {
     const rec = await getRecording(req.db).findOne({
       _id: req.params.recId, cutState: { $exists: false }, source: { $ne: "external" },
       ...(link.bookingId ? { bookingId: link.bookingId } : { groupClassId: link.groupClassId }),
-    }).select("filename mimeType").lean();
+    }).select("filename mimeType cutRevision").lean();
+    if (rec && req.query.review === "1") return await sendSeekableReview(res, req.center.slug, rec, RECORDINGS_DIR);
     if (!rec || !localRecordingExists(rec.filename)) return notFound(res, "Video not found");
 
     sendVideoFile(req, res, localRecordingPath(rec.filename), rec.mimeType || "video/webm");

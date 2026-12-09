@@ -285,10 +285,10 @@ export default function ZoomClassroom({ classData, userRole, onLeave, zoomLink, 
         </div>
       </div>
 
-      {userRole === "teacher" && <RecordingMicControl recording={isRecording} muted={recordingMicMuted} onToggle={toggleRecordingMic} />}
+
       {/* MANAGED STUDENT: teacher confirms attendance */}
       {core.managedStudent && (
-        <div className="flex-shrink-0 mx-4 sm:mx-6 mb-2 rounded-2xl overflow-hidden shadow-sm">
+        <div className="flex-shrink-0 w-full max-w-3xl self-center px-4 sm:px-0 mb-2">
           <ManagedAttendanceBar core={core} onStartRecording={isRecording || uploadingRecording ? undefined : startRecording} />
         </div>
       )}
@@ -415,8 +415,9 @@ export default function ZoomClassroom({ classData, userRole, onLeave, zoomLink, 
       )}
 
       {/* ── CONTROL BAR (Meet-style small round buttons) ── */}
-      <div className="flex-shrink-0 flex justify-center px-3 pb-4 pt-1">
-        <div className="flex items-center gap-2 rounded-full bg-white px-3 py-2 shadow-lg shadow-pink-200/60 ring-1 ring-pink-100">
+      <div className="flex-shrink-0 flex flex-col items-center gap-2 px-3 pb-4 pt-1">
+        {userRole === "teacher" && isRecording && <RecordingMicControl muted={recordingMicMuted} onToggle={toggleRecordingMic} />}
+        <div className="flex max-w-full flex-wrap items-center justify-center gap-2 rounded-3xl sm:rounded-full bg-white px-3 py-2 shadow-lg shadow-pink-200/60 ring-1 ring-pink-100">
           <CtrlBtn label="Class" active={activeTab === "video"} onClick={() => setActiveTab("video")}>
             <Users className="w-5 h-5" />
           </CtrlBtn>

@@ -3,6 +3,7 @@
 // The family confirms the student's and teacher's names, then the class plays straight
 // from storage: every part of a recording in order, one recording after another.
 // Server: server/routes/recordingLinkRoutes.js, server/utils/recordingLinks.js.
+import { needsSeekablePreview } from '../../components/recordings/needsSeekablePreview';
 import { useState, useRef, useEffect } from "react";
 import { useParams } from "react-router-dom";
 import { CalendarDays, Clock, UserRound, Film, ExternalLink, PlayCircle } from "lucide-react";
@@ -58,7 +59,7 @@ export default function RecordingLinkPage() {
 /** Local-disk videos come back as an API path; S3 videos as a full https address. */
 const playable = (url) => (/^https?:\/\//.test(url) ? url : `${api.defaults.baseURL || ""}${url}`);
 
-function VideoView({ basePath, video, setVideo, headers, onFailure }) {
+export function VideoView({ basePath, video, setVideo, headers, onFailure }) {
   const sessions = [];
   for (const v of video.videos || []) {
     (sessions[v.session - 1] ||= []).push(v);
@@ -73,6 +74,8 @@ function VideoView({ basePath, video, setVideo, headers, onFailure }) {
 
   const parts = list[sessionIdx] || [];
   const current = parts[partIdx];
+  const [prepared, setPrepared] = useState({});
+  const source = prepared[current?.id] && current?.reviewUrl ? current.reviewUrl : current?.url;
 
   // Video addresses are short-lived — on an error (e.g. paused a long time), fetch fresh ones once
   const onError = async () => {
@@ -97,12 +100,17 @@ function VideoView({ basePath, video, setVideo, headers, onFailure }) {
     const el = videoRef.current;
     if (!el) return;
     const onLoaded = () => {
+      if (current?.reviewUrl && !prepared[current.id] && needsSeekablePreview(el.duration, current.duration)) {
+        playOnLoad.current ||= !el.paused;
+        setPrepared(old => ({ ...old, [current.id]: true }));
+        return;
+      }
       if (resumeAt.current) { el.currentTime = resumeAt.current; resumeAt.current = 0; }
       if (playOnLoad.current) { playOnLoad.current = false; el.play().catch(() => {}); }
     };
     el.addEventListener("loadedmetadata", onLoaded);
     return () => el.removeEventListener("loadedmetadata", onLoaded);
-  }, [current?.url]);
+  }, [source, current?.duration, current?.id, current?.reviewUrl, prepared]);
 
   return (
     <>
@@ -147,10 +155,10 @@ function VideoView({ basePath, video, setVideo, headers, onFailure }) {
             ) : current ? (
               <>
                 <video
-                  key={current.url}
+                  key={source}
                   ref={videoRef}
                   className="rv-video"
-                  src={playable(current.url)}
+                  src={playable(source)}
                   controls
                   playsInline
                   preload="metadata"

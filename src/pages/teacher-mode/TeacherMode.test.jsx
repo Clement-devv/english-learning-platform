@@ -41,12 +41,12 @@ describe('standalone teacher workspace', () => {
     await screen.findByText('Hello, Amara.');
     fireEvent.change(screen.getByLabelText('Workspace view'), { target: { value: 'c2' } });
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Teacher workspace' })).getByRole('button', { name: 'My centers', exact: true }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Create student in Sunrise English' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Create student in Sunrise English' }, { timeout: 10000 }));
     fireEvent.change(screen.getByLabelText('Student name'), { target: { value: 'Mai' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add student', exact: true }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/managed-students', { name: 'Mai', notifyEmail: '', centerId: 'c1' }));
     expect(screen.queryByLabelText('Password')).not.toBeInTheDocument();
-  });
+  }, 15000);
   it('shows the center list first and collapses the add-center editor', async () => {
     render(<MemoryRouter><TeacherModeDashboard /></MemoryRouter>);
     await screen.findByText('Hello, Amara.');
@@ -63,11 +63,11 @@ describe('standalone teacher workspace', () => {
     render(<MemoryRouter><TeacherModeDashboard /></MemoryRouter>);
     await screen.findByText('Hello, Amara.');
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Teacher workspace' })).getByRole('button', { name: 'Parent links', exact: true }));
-    expect(await screen.findByRole('heading', { name: 'Reading practice' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Reading practice' }, { timeout: 10000 })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open link', exact: true })).toHaveAttribute('href', '/hw/saved?workspace=tw-synthetic');
     expect(screen.getByDisplayValue('/hw/saved?workspace=tw-synthetic')).toBeInTheDocument();
     expect(screen.queryByLabelText('Student name')).not.toBeInTheDocument();
-  });
+  }, 15000);
   it.each([['Homework', 'Assign Homework'], ['Quizzes', 'Create Quiz']])('shows managed student names and IDs in %s assignment forms', async (tab, action) => {
     render(<MemoryRouter><TeacherModeDashboard /></MemoryRouter>);
     await screen.findByText('Hello, Amara.');

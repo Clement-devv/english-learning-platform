@@ -137,13 +137,14 @@ export async function linkVideos(db, link, { token, accessToken, slug }) {
         out.push({ id: String(r._id), session: n, part: 1, parts: 1, external: true, url: r.externalUrl, title: r.title || "" });
         continue;
       }
+      const stream = `/recording-links/link/${token}/stream/${r._id}?a=${encodeURIComponent(accessToken)}&c=${encodeURIComponent(slug || "")}`;
       const url = getUrl
         ? await getUrl(r.filename, S3_URL_SECONDS)
         // <video> can't send the center header, so the address names the center (?c=)
-        : `/recording-links/link/${token}/stream/${r._id}?a=${encodeURIComponent(accessToken)}&c=${encodeURIComponent(slug || "")}`;
+        : stream;
       out.push({
         id: String(r._id), session: n, part: r.partNumber || 1, parts: parts.length, external: false,
-        url, local: !getUrl, duration: r.duration || 0, mimeType: r.mimeType || "video/webm", title: r.title || "",
+        url, reviewUrl: stream + "&review=1", local: !getUrl, duration: r.duration || 0, mimeType: r.mimeType || "video/webm", title: r.title || "",
       });
     }
   }
