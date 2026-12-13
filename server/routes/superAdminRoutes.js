@@ -1776,13 +1776,14 @@ router.get('/broadcast/options', verifySuperAdmin, async (_req, res) => {
   } catch { serverError(res); }
 });
 // POST /api/super-admin/broadcast — email all active centers, or a specific one
+const maxAnnouncementImages = 8;
 const announcementUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { files: 3, fileSize: 3 * 1024 * 1024, fields: 8, parts: 12, fieldSize: 50000 },
-}).array('images', 3);
+  limits: { files: maxAnnouncementImages, fileSize: 3 * 1024 * 1024, fields: 8, parts: maxAnnouncementImages + 9, fieldSize: 50000 },
+}).array('images', maxAnnouncementImages);
 
 router.post('/broadcast', verifySuperAdmin, emailLimiter, (req, res, next) =>
-  announcementUpload(req, res, err => err ? badRequest(res, 'Choose up to three images, at most 3 MB each.') : next()), validateBroadcast, async (req, res) => {
+  announcementUpload(req, res, err => err ? badRequest(res, `Choose up to ${maxAnnouncementImages} images, at most 3 MB each.`) : next()), validateBroadcast, async (req, res) => {
   try {
     const { subject, message, centerId, teacherId, audience = 'centers', template = 'classic' } = req.body;
     if (!['teachers', 'centers'].includes(audience) || !Object.hasOwn(broadcastThemes, template))
@@ -1815,17 +1816,26 @@ router.post('/broadcast', verifySuperAdmin, emailLimiter, (req, res, next) =>
       `<p><img src="cid:${a.cid}" alt="Announcement image ${i + 1}" width="520" style="display:block;width:100%;max-width:520px;height:auto"></p>`
     ).join('');
     const [heading, symbol, color] = broadcastThemes[template];
+    // Fill the inbox snippet with invisible spacing before the visible banner.
+    const previewPadding = '&zwnj;&nbsp;'.repeat(160);
     let sent = 0, failed = 0;
     for (let offset = 0; offset < recipients.length; offset += 10) {
       await Promise.all(recipients.slice(offset, offset + 10).map(async recipient => {
         try {
           const delivery = await sendEmail({
-            centerName: 'E.G.O',
+            centerName: 'Team Clemify',
             to: recipient.email, subject: subject.trim(), attachments,
-            html: `<div style="max-width:580px;margin:auto;font:16px/1.6 Arial,sans-serif;color:#24332e">
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="${color}" style="border-radius:12px;border-bottom:3px solid #d8b574"><tr><td style="padding:14px 18px;color:white"><span style="font:700 10px Arial,sans-serif;letter-spacing:2px;color:#fff1cd">E.G.O</span><br><span style="font:normal 21px Georgia,serif">${heading}</span></td><td align="right" style="padding:12px 18px;color:#fff1cd;font-size:26px" aria-hidden="true">${symbol || '✦'}</td></tr></table>
-              <div style="padding:20px 24px;border:1px solid #dde3df"><p>Dear ${escHtml(recipient.name)},</p>
-              <p>${escHtml(message.trim()).replace(/\r?\n/g, '<br>')}</p>${gallery}<p>— The E.G.O Team</p></div></div>`,
+            html: `<!doctype html><html lang="en"><body style="margin:0;padding:16px;background:#f3f5f4">
+              <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">${previewPadding}</div>
+              <table role="presentation" align="center" width="100%" cellspacing="0" cellpadding="0" style="max-width:580px;background:#fff;border:1px solid #dbe2df;border-radius:12px;font:16px/1.6 Arial,sans-serif;color:#24332e">
+                <tr><td bgcolor="${color}" style="padding:20px 24px;border-radius:12px 12px 0 0;color:#fff">
+                  <div style="font:600 13px Arial,sans-serif;letter-spacing:.5px">Team Clemify</div>
+                  <div style="margin-top:12px;border-top:1px solid #ffffff55;padding-top:10px;font:600 24px Georgia,serif">${symbol ? symbol + ' ' : ''}${heading}</div>
+                </td></tr>
+                <tr><td style="padding:20px 24px"><p style="margin-top:0">Dear ${escHtml(recipient.name)},</p>
+                  <p>${escHtml(message.trim()).replace(/\r?\n/g, '<br>')}</p>${gallery}<p>Team Clemify</p>
+                </td></tr>
+              </table></body></html>`,
           });
           if (delivery?.success && !delivery.skipped) sent++;
           else failed++;

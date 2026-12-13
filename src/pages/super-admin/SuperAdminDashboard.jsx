@@ -73,7 +73,7 @@ export default function SuperAdminDashboard() {
   const [centers,     setCenters]     = useState([]);
   const [domains,     setDomains]     = useState([]);
   const [loading,     setLoading]     = useState(true);
-  const [tab,         setTab]         = useState('overview');
+  const [tab, setTab] = useState(() => ['teacher-applications', 'teacher-workspaces'].includes(new URLSearchParams(window.location.search).get('view')) ? 'standalone-teachers' : 'overview');
   const [openCenter,  setOpenCenter]  = useState(null);   // { id, n } → Centers tab opens that center's Manage panel
   const [cmdOpen,     setCmdOpen]     = useState(false);  // Ctrl/⌘ K search
   const [error,       setError]       = useState('');
@@ -171,6 +171,7 @@ export default function SuperAdminDashboard() {
   const [broadcasting,     setBroadcasting]     = useState(false);
   const [broadcastResult,  setBroadcastResult]  = useState(null);
   const [broadcastAudience, setBroadcastAudience] = useState('centers');
+  const [recipientSearch, setRecipientSearch] = useState('');
   const [broadcastImages, setBroadcastImages] = useState([]);
   const [imageError, setImageError] = useState('');
   const [broadcastTemplate, setBroadcastTemplate] = useState('classic');
@@ -1148,6 +1149,7 @@ export default function SuperAdminDashboard() {
   const go = (key) => { setTab(key); setSidebarOpen(false); window.scrollTo({ top: 0 }); };
   const openCenterManage = (c) => { setOpenCenter({ id: c._id, n: Date.now() }); go('centers'); };
   const openBroadcast = async () => {
+    setRecipientSearch('');
     setBroadcastImages([]);
     setImageError('');
     setBroadcastModal(true);
@@ -1795,6 +1797,8 @@ export default function SuperAdminDashboard() {
         const teachers = broadcastAudience === 'teachers';
         const people = teachers ? broadcastOptions?.teachers || [] : activeCenters.map(c => ({ _id: c._id, name: c.centerName, email: c.adminEmail }));
         const selected = people.find(person => person._id === broadcastTarget);
+        const query = recipientSearch.trim().toLowerCase();
+        const matches = people.filter(person => [person.name, person.email].some(value => value?.toLowerCase().includes(query)));
         const recipientLabel = broadcastTarget === 'all' ? `all ${people.length} active ${teachers ? 'standalone teachers' : 'centers'}` : selected?.name;
         const canSend = broadcastOptions && recipientLabel && people.length && broadcastSubject.trim() && broadcastMessage.trim();
         const theme = broadcastOptions?.themes[broadcastTemplate];
@@ -1824,14 +1828,20 @@ export default function SuperAdminDashboard() {
                 ) : (
                   <>
                     <label>Audience
-                      <select style={s.input} disabled={broadcasting} value={broadcastAudience} onChange={e => { setBroadcastAudience(e.target.value); setBroadcastTarget('all'); }}>
+                      <select style={s.input} disabled={broadcasting} value={broadcastAudience} onChange={e => { setBroadcastAudience(e.target.value); setRecipientSearch(''); setBroadcastTarget('all'); }}>
                         <option value="centers">Centers</option><option value="teachers">Standalone teachers</option>
                       </select>
                     </label>
+                    <label>Search recipients
+                      <input type="search" style={s.input} disabled={broadcasting} value={recipientSearch}
+                        placeholder={teachers ? 'Search teachers by name or email' : 'Search centers by name or email'}
+                        onChange={e => { setRecipientSearch(e.target.value); setBroadcastTarget(''); }} />
+                    </label>
                     <label>Recipients
                       <select style={s.input} disabled={broadcasting} value={broadcastTarget} onChange={e => setBroadcastTarget(e.target.value)}>
-                        <option value="all">All active {teachers ? 'standalone teachers' : 'centers'} ({people.length})</option>
-                        {people.map(person => <option key={person._id} value={person._id}>{person.name} ({person.email})</option>)}
+                        <option value="" disabled>{query && !matches.length ? 'No matching recipients' : 'Choose a recipient'}</option>
+                        {!query && <option value="all">All active {teachers ? 'standalone teachers' : 'centers'} ({people.length})</option>}
+                        {matches.map(person => <option key={person._id} value={person._id}>{person.name} ({person.email})</option>)}
                       </select>
                     </label>
                     <label>Email design
@@ -1839,22 +1849,23 @@ export default function SuperAdminDashboard() {
                         {Object.entries(broadcastOptions?.themes || {}).map(([key, [name]]) => <option key={key} value={key}>{name}</option>)}
                       </select>
                     </label>
-                    {theme && <div style={{ background: theme[2], color: 'white', padding: '14px 18px', borderRadius: 12, borderBottom: '3px solid #d8b574', marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <div><div style={{ color: '#fff1cd', font: '700 10px Arial, sans-serif', letterSpacing: 2 }}>E.G.O</div><div style={{ font: '21px Georgia, serif' }}>{theme[0]}</div></div>
-                      <span aria-hidden="true" style={{ fontSize: 26, color: '#fff1cd' }}>{theme[1] || '✦'}</span>
+                    {theme && <div style={{ background: theme[2], color: '#fff', padding: '20px 24px', borderRadius: '12px 12px 0 0', marginBottom: 12 }}>
+                      <div style={{ font: '600 13px Arial, sans-serif', letterSpacing: '.5px' }}>Team Clemify</div>
+                      <div style={{ marginTop: 12, borderTop: '1px solid #ffffff55', paddingTop: 10, font: '600 24px Georgia, serif' }}>{theme[1] && theme[1] + ' '}{theme[0]}</div>
                     </div>}
-                    <label>Announcement images (optional)
+                    <label>Announcement photos (optional) · {broadcastImages.length}/{maxAnnouncementImages} selected
                       <input type="file" multiple accept="image/jpeg,image/png,image/webp" disabled={broadcasting}
                         onChange={e => {
                           const files = [...e.target.files];
                           e.target.value = '';
-                          if (files.length + broadcastImages.length > 3 || files.some(f => f.size > 3 * 1024 * 1024 || !['image/jpeg','image/png','image/webp'].includes(f.type))) {
-                            setImageError('Choose up to three JPG, PNG or WebP images, at most 3 MB each.');
+                          if (files.length + broadcastImages.length > maxAnnouncementImages || files.some(f => f.size > 3 * 1024 * 1024 || !['image/jpeg','image/png','image/webp'].includes(f.type))) {
+                            setImageError(`Choose up to ${maxAnnouncementImages} JPG, PNG or WebP photos, at most 3 MB each.`);
                             return;
                           }
                           setImageError(''); setBroadcastImages(prev => [...prev, ...files]);
                         }} />
                     </label>
+                    <p>Choose photos together or add more in batches. Up to 3 MB per photo.</p>
                     {imageError && <p role="alert">{imageError}</p>}
                     {broadcastImages.map((file, i) => <AnnouncementImage key={i} file={file} disabled={broadcasting}
                       onRemove={() => { setBroadcastImages(prev => prev.filter((_, n) => n !== i)); setImageError(''); }} />)}
@@ -3484,6 +3495,8 @@ function buildStyles(isDark, isMobile = false, sidebarOpen = false) {
     },
   };
 }
+
+const maxAnnouncementImages = 8;
 
 function AnnouncementImage({ file, disabled, onRemove }) {
   const [url, setUrl] = useState('');

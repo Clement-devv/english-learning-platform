@@ -4,6 +4,8 @@
 // flips back — on sign-in, on tap, or both. Target: centers → admins / teachers /
 // students → (one center only) chosen people.
 // Server: /super-admin/board (server/routes/boardRoutes.js) · Banner: components/dashboard/FlipBoard.jsx
+import BoardPoster from '../../../components/dashboard/BoardPoster';
+import { boardImageUrl } from '../../../utils/boardImageUrl';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Megaphone, Plus, RefreshCw, Pencil, Trash2, Pause, Play, X, Upload, Image as ImageIcon,
@@ -49,10 +51,10 @@ function BoardPreview({ m, phone = false }) {
   const hasText = m.title || m.body || m.ctaUrl;
   const label = m.kind === 'ad' ? 'Sponsored' : 'Announcement';
   return (
-    <div className="fb" style={{ '--fb-radius': '16px', width: '100%', aspectRatio: phone ? '2 / 1' : '6.2 / 1', minHeight: phone ? 150 : 120 }}>
+    <div className="fb" data-flipped="true" style={{ '--fb-radius': '16px', width: '100%', aspectRatio: phone ? '2 / 1' : '6.2 / 1', minHeight: phone ? 150 : 120 }}>
       <div className={`fb-back ${isImage ? 'fb-back--image' : m.kind === 'ad' ? 'fb-back--ad' : 'fb-back--info'}`} style={{ transform: 'none' }}>
         <div className={`fb-msg${hasText ? ' fb-msg--text' : ''}`} style={{ animation: 'none' }}>
-          {isImage && <img className="fb-img" src={img} alt="" />}
+          {isImage && <BoardPoster src={boardImageUrl(img, import.meta.env.VITE_API_BASE_URL)} title={m.title || label} />}
           {m.layout === 'image' && !img && (
             <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, color: '#9ca3af', fontSize: 13, fontWeight: 600 }}>
               <ImageIcon size={18} /> Upload an image
@@ -372,7 +374,7 @@ const ImageSlot = ({ label, hint, url, busy, disabled, onPick, onClear }) => (
   <div className={styles.field}>
     <span className={styles.label}>{label}</span>
     <div className="sa-slot" data-disabled={disabled || undefined}>
-      {url ? <img src={url} alt="" /> : <span className="sa-slot-empty">{busy ? <Loader2 size={18} className="sa-spin" /> : <Upload size={18} />}<span>{hint}</span></span>}
+      {url ? <img src={boardImageUrl(url, import.meta.env.VITE_API_BASE_URL)} alt="" /> : <span className="sa-slot-empty">{busy ? <Loader2 size={18} className="sa-spin" /> : <Upload size={18} />}<span>{hint}</span></span>}
       <span className="sa-slot-actions">
         <button type="button" className="sa-chip" onClick={onPick} disabled={disabled || busy}>{url ? 'Replace' : 'Upload'}</button>
         {url && <button type="button" className="sa-chip" onClick={onClear}>Remove</button>}

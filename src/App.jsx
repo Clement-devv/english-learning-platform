@@ -18,6 +18,7 @@ import MessageAlert       from "./components/chat/MessageAlert";
 import SignedOutNotice          from "./components/SignedOutNotice";
 import { UploadQueueProvider }  from "./context/UploadQueueContext";
 import { teacherModeKey } from './utils/teacherMode';
+const TeacherRegistration = lazy(() => import('./pages/teacher-mode/TeacherRegistration'));
 const TeacherModeLogin = lazy(() => import('./pages/teacher-mode/TeacherModeLogin'));
 const TeacherModeDashboard = lazy(() => import('./pages/teacher-mode/TeacherModeDashboard'));
 const TeacherFamilyPage = lazy(() => import('./pages/teacher-mode/TeacherFamilyPage'));
@@ -248,6 +249,7 @@ function App() {
 
             <Route path="/classroom" element={<AuthGuard role="classroom"><Classroom /></AuthGuard>} />
 
+            <Route path="/teacher-mode/register" element={<TeacherRegistration />} />
             <Route path="/teacher-mode/login" element={<TeacherModeLogin />} />
             <Route path="/teacher-mode/setup/:token" element={<TeacherModeLogin mode="setup" />} />
             <Route path="/teacher-mode/forgot-password" element={<TeacherModeLogin mode="forgot" />} />

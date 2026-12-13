@@ -1,6 +1,7 @@
 // Sentry is initialized in instrument.js via `node --import ./instrument.js`.
 // We still import it here so we can call setupExpressErrorHandler() below.
 import * as Sentry from "@sentry/node";
+import { sweepTeacherDeletions } from './utils/teacherDeletion.js';
 import logger from "./utils/logger.js";
 import swaggerUi from "swagger-ui-express";
 import { swaggerSpec } from "./docs/swagger.js";
@@ -8,6 +9,9 @@ import express from "express";
 import mongoose from "mongoose";
 import cors from "cors";
 import http from "http";
+import { pipeline } from "node:stream/promises";
+import { GetObjectCommand } from "@aws-sdk/client-s3";
+import { s3 } from "./utils/s3.js";
 import compression from "compression";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -183,6 +187,18 @@ const serveUploadSecure = (req, res, next) => {
 };
 
 // Public uploads — branding assets and teacher photos are needed before / outside auth
+app.get('/uploads/branding/_platform/cloud/:name', serveUploadSecure, async (req, res, next) => {
+  const { name } = req.params;
+  if (!s3 || !/^board-\d+-[a-f0-9]{8}\.(jpg|png|webp|gif)$/.test(name)) return res.sendStatus(404);
+  try {
+    const object = await s3.send(new GetObjectCommand({ Bucket: process.env.S3_BUCKET, Key: 'platform/board/' + name }));
+    res.type(path.extname(name)).set('Cache-Control', 'public, max-age=86400');
+    await pipeline(object.Body, res);
+  } catch (err) {
+    if (err.name === 'NoSuchKey' && !res.headersSent) return res.sendStatus(404);
+    if (!res.destroyed) next(err);
+  }
+});
 app.use('/uploads/branding', serveUploadSecure, express.static(path.join(__dirname, 'uploads', 'branding')));
 app.use('/uploads/teachers', serveUploadSecure, express.static(path.join(__dirname, 'uploads', 'teachers')));
 
@@ -357,6 +373,10 @@ mongoose
             logger.error("Session sweep: failed to fetch centers:", { error: e?.message });
           }
         }, SESSION_CLEANUP_INTERVAL_MS);
+
+        const checkTeacherDeletions = () => sweepTeacherDeletions().catch(err => logger.error('Teacher deletion sweep failed', { error: err.message }));
+        void checkTeacherDeletions();
+        setInterval(checkTeacherDeletions, 60000).unref();
 
         // Daily purge job: hard-delete center data for soft-deleted centers whose
         // scheduledDeletionAt has passed. Drops the per-center MongoDB database.

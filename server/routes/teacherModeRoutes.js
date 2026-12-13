@@ -1,4 +1,7 @@
 import { vocabListSchema } from '../schemas/vocabListSchema.js';
+import passwordHash from '../utils/passwordHash.js';
+import { deletionGrace, processTeacherDeletion } from '../utils/teacherDeletion.js';
+import SuperAdmin from '../models/master/SuperAdmin.js';
 import { standaloneBoardRoutes } from './boardRoutes.js';
 import { localDateStr, localDayRange, safeTimeZone } from '../utils/dailyClassReport.js';
 import { withStandaloneFooter } from '../emails/standaloneFooter.js';
@@ -122,8 +125,60 @@ const sendLink = async (to, subject, description, url, centerName) => {
   if (sent?.success === false) throw Object.assign(new Error('Email could not be sent. Please retry.'), { statusCode: 502 });
 };
 
-// Platform management: this is the only account-creation entry point.
-router.get('/admin/workspaces', verifySuperAdmin, handle(async (_req, res) => result(res, await list(TeacherWorkspace.find().select('-inviteHash -resetHash')))));
+router.post('/register', strictLimiter, handle(async (req, res) => {
+  const address = email(req.body.email), name = text(req.body.name);
+  const id = new mongoose.Types.ObjectId();
+  let w;
+  try {
+    w = await TeacherWorkspace.findOneAndUpdate({ email: address }, { $setOnInsert: {
+      email: address, name, status: 'pending', _id: id, key: 'tw-' + id,
+    } }, { upsert: true, new: true });
+  } catch (err) {
+    if (err.code !== 11000) throw err;
+    w = await TeacherWorkspace.findOne({ email: address });
+    if (!w) throw err;
+  }
+  if (w.status === 'active') return res.status(409).json({ message: 'A teacher account already exists for this email. Please sign in.' });
+  if (!['pending', 'invited'].includes(w.status)) throw fail('This email is associated with an existing workspace. Contact the administrator for help.');
+  const resend = w.status === 'invited';
+  const now = new Date();
+  const claimed = await TeacherWorkspace.findOneAndUpdate({ _id: w._id, status: w.status, $or: [
+    { applicationNoticeAt: null }, { applicationNoticeAt: { $lt: new Date(+now - 86400000) } },
+  ] }, { $set: { applicationNoticeAt: now, resendRequested: resend } });
+  if (claimed) {
+    try {
+      const admin = process.env.SUPER_ADMIN_EMAIL || (await SuperAdmin.findOne({ active: { $ne: false } }).sort({ createdAt: 1 }).select('email').lean())?.email;
+      if (!admin) throw fail('Application saved. The administrator notification could not be delivered.');
+      await sendLink(admin, resend ? 'Teacher requests a new invitation' : 'New standalone teacher application',
+        w.name + ' (' + address + '). ' + (resend ? 'An invitation is already pending. Open Pending teachers to resend it.' : 'Open Standalone teachers → Pending teachers to review this application.'),
+        front() + '/super-admin/dashboard?view=teacher-applications', 'Team Clemify');
+    } catch (err) {
+      await TeacherWorkspace.updateOne({ _id: w._id, applicationNoticeAt: now }, { $unset: { applicationNoticeAt: '' } });
+      throw err;
+    }
+  }
+  result(res, { message: resend ? 'An invitation already exists. Your administrator has been asked to resend it.' : 'Application received. Once approved, you’ll receive an email to set up your workspace.' });
+}));
+router.get('/admin/applications', verifySuperAdmin, handle(async (_req, res) => {
+  result(res, await TeacherWorkspace.find({ $or: [{ status: 'pending' }, { status: 'invited', resendRequested: true }] })
+    .select('name email status createdAt').sort({ createdAt: 1 }).lean());
+}));
+router.post('/admin/applications/:id/approve', verifySuperAdmin, strictLimiter, handle(async (req, res) => {
+  if (!oid(req.params.id)) throw fail('Invalid application.');
+  const raw = token(), digest = hash(raw);
+  const w = await TeacherWorkspace.findOneAndUpdate({ _id: req.params.id, status: 'pending' }, { $set: {
+    status: 'invited', invitedBy: req.superAdmin._id, inviteHash: digest, inviteExpires: new Date(Date.now() + 48 * 3600000),
+  }, $unset: { applicationNoticeAt: '' } }, { new: true });
+  if (!w) throw fail('This application is no longer pending.');
+  try {
+    await sendLink(w.email, 'Set up your E.G.O Teacher Mode account', 'Your application has been approved. Set your password within 48 hours.', front() + '/teacher-mode/setup/' + raw, 'E.G.O');
+  } catch (err) {
+    await TeacherWorkspace.updateOne({ _id: w._id, status: 'invited', inviteHash: digest }, { $set: { status: 'pending' }, $unset: { invitedBy: '', inviteHash: '', inviteExpires: '' } });
+    throw err;
+  }
+  result(res, { sent: true });
+}));
+router.get('/admin/workspaces', verifySuperAdmin, handle(async (_req, res) => result(res, await list(TeacherWorkspace.find({ status: { $ne: 'pending' } }).select('-inviteHash -resetHash')))));
 router.get('/admin/workspaces/analytics', verifySuperAdmin, handle(async (_req, res) => {
   const now = Date.now(), cutoff = new Date(now - 90_000);
   const workspaces = await TeacherWorkspace.find({ status: 'active', ownerId: { $exists: true, $ne: null } }).select('name email key ownerId').lean();
@@ -248,6 +303,7 @@ router.post('/admin/workspaces/:id/resend', verifySuperAdmin, strictLimiter, han
   const w = await TeacherWorkspace.findOneAndUpdate({ _id: req.params.id, ownerId: { $exists: false }, status: { $in: ['invited', 'suspended'] } }, { $set: { status: 'invited', inviteHash: hash(raw), inviteExpires: new Date(Date.now() + 48 * 3600000) } }, { new: true });
   if (!w) throw fail('Only pending invitations can be resent.');
   await sendLink(w.email, 'Set up your E.G.O Teacher Mode account', 'Use this new invitation to set up your E.G.O Teacher Mode account. The link expires in 48 hours.', `${front()}/teacher-mode/setup/${raw}`, 'E.G.O');
+  await TeacherWorkspace.updateOne({ _id: w._id, inviteHash: hash(raw) }, { $unset: { resendRequested: '', applicationNoticeAt: '' } });
   result(res, { sent: true });
 }));
 router.post('/admin/workspaces/:id/revoke-invite', verifySuperAdmin, strictLimiter, handle(async (req, res) => {
@@ -263,6 +319,25 @@ router.post('/admin/workspaces/:id/ai-credits', verifySuperAdmin, strictLimiter,
   if (!w) throw fail('Teacher not found.');
   result(res, { balance: w.aiCredits.balance });
 }));
+router.delete('/admin/workspaces/:id', verifySuperAdmin, strictLimiter, handle(async (req, res) => {
+  if (!oid(req.params.id)) throw fail('Invalid teacher.');
+  const id = req.params.id;
+  const removed = await TeacherWorkspace.findOneAndDelete({ _id: id, ownerId: null, status: { $in: ['invited', 'pending', 'suspended'] } });
+  if (removed) return result(res, { removed: true });
+  const w = await TeacherWorkspace.findOneAndUpdate({ _id: id, ownerId: { $ne: null }, status: 'active', deletionDueAt: null }, {
+    $set: { deletionDueAt: new Date(Date.now() + deletionGrace), deletionFirstSent: false, deletionFinalSent: false }
+  }, { new: true });
+  if (!w) throw fail('This workspace is no longer available for deletion.');
+  await processTeacherDeletion(w);
+  result(res, { deletionDueAt: w.deletionDueAt });
+}));
+router.post('/admin/workspaces/:id/restore', verifySuperAdmin, handle(async (req, res) => {
+  if (!oid(req.params.id)) throw fail('Invalid teacher.');
+  const w = await TeacherWorkspace.findOneAndUpdate({ _id: req.params.id, status: 'active', deletionDueAt: { $ne: null } },
+    { $unset: { deletionDueAt: '', deletionMailLease: '', deletionFirstSent: '', deletionFinalSent: '' } });
+  if (!w) throw fail('Deletion is no longer pending. Check the workspace status.');
+  result(res, { restored: true });
+}));
 router.patch('/admin/workspaces/:id', verifySuperAdmin, handle(async (req, res) => {
   if (!oid(req.params.id) || !['active', 'suspended'].includes(req.body.status)) throw fail('Invalid status.');
   const w = await TeacherWorkspace.findOne({ _id: req.params.id, ownerId: { $exists: true } });
@@ -271,11 +346,11 @@ router.patch('/admin/workspaces/:id', verifySuperAdmin, handle(async (req, res) 
   const owner = await Teacher.findById(w.ownerId);
   if (!owner) throw fail('Teacher not found.');
   owner.active = req.body.status === 'active';
-  if (!owner.active) {
+  if (!owner.active || w.status === 'suspended') {
     const ended = await endSessionsAfterPasswordChange(owner, req);
     await notifySessionsRevoked(req.app.get('io'), w.key, owner._id, ended);
   }
-  await owner.save(); w.status = req.body.status; await w.save();
+  await owner.save(); w.deletionDueAt = undefined; w.deletionFirstSent = undefined; w.deletionFinalSent = undefined; w.deletionMailLease = undefined; w.status = req.body.status; await w.save();
   result(res, { status: w.status });
 }));
 router.get('/admin/workspaces/:id/messages', verifySuperAdmin, handle(async (req, res) => {
@@ -312,8 +387,32 @@ router.post('/setup/:token', loginLimiter, handle(async (req, res) => {
     await w.save(); result(res, { email: w.email });
   } catch (error) { await TeacherWorkspace.updateOne({ _id: w._id, status: 'activating' }, { $set: { status: 'invited' } }); throw error; }
 }));
+router.post('/suspended-message', strictLimiter, handle(async (req, res) => {
+  let claims;
+  try { claims = jwt.verify(req.body.supportToken, getCenterSecret('standalone-support'), { algorithms: ['HS256'], audience: 'suspended-support' }); }
+  catch { throw fail('Sign in again to send your message.'); }
+  const w = await TeacherWorkspace.findOne({ _id: claims.sub, status: 'suspended', ownerId: { $ne: null } });
+  if (!w) throw fail('This workspace is no longer suspended.');
+  const body = text(req.body.message, 3000);
+  await teacherModeModels(await getDb(w.key)).TeacherConversation.create({ sender: 'teacher', text: body });
+  const admin = process.env.SUPER_ADMIN_EMAIL || (await SuperAdmin.findOne({ active: { $ne: false } }).sort({createdAt: 1}).select('email').lean())?.email;
+  try {
+    if (!admin) throw Error('No admin email configured');
+    await sendLink(admin, 'Suspended teacher message', w.name + ' (' + w.email + '): ' + body, front() + '/super-admin/dashboard?view=teacher-workspaces', 'E.G.O');
+  } catch (err) {
+    logger.warn('Suspended teacher email failed', { workspace: w.key, error: err.message });
+    return result(res, { message: 'Your message was saved in the administrator’s inbox. The email notification could not be delivered.' });
+  }
+  result(res, { message: 'Your message has been sent to E.G.O.' });
+}));
 router.post('/login', loginLimiter, handle(async (req, res) => {
-  const w = await TeacherWorkspace.findOne({ email: email(req.body.email), status: 'active' });
+  const w = await TeacherWorkspace.findOne({ email: email(req.body.email), status: { $in: ['active', 'suspended'] } });
+  if (w?.status === 'suspended') {
+    const owner = w.ownerId && await model(await getDb(w.key), 'Teacher', teacherSchema).findById(w.ownerId).select('+password');
+    if (!owner || typeof req.body.password !== 'string' || !await passwordHash.compare(req.body.password, owner.password)) return res.status(401).json({ message: 'Invalid email or password.' });
+    const supportToken = jwt.sign({}, getCenterSecret('standalone-support'), { subject: String(w._id), audience: 'suspended-support', expiresIn: '10m' });
+    return res.status(403).json({ message: 'Your workspace is suspended. Message E.G.O for help.', supportToken });
+  }
   if (!w) return res.status(401).json({ success: false, message: 'Invalid email or password.' });
   await attachWorkspace(req, w);
   // Keep the existing password, lockout, 2FA and device-session implementation.

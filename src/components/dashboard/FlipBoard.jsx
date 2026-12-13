@@ -8,6 +8,8 @@
 // Pauses while hovered or while the browser tab is hidden. Esc / × flips back early.
 // Server: GET /board, POST /board/:id/seen|click  (server/routes/boardRoutes.js)
 // Styles: .fb-* in src/index.css
+import BoardPoster from './BoardPoster';
+import { boardImageUrl } from '../../utils/boardImageUrl';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Megaphone, X, ExternalLink } from 'lucide-react';
 import api from '../../api';
@@ -37,7 +39,9 @@ export default function FlipBoard({ role, children, style, radius = 20, classNam
   const [queue, setQueue] = useState(null);       // messages in the current showing
   const [idx, setIdx] = useState(0);
   const [flipped, setFlipped] = useState(false);
-  const [paused, setPaused] = useState(false);
+  const [hoverPaused, setPaused] = useState(false);
+  const [posterOpen, setPosterOpen] = useState(false);
+  const paused = hoverPaused || posterOpen;
   const [tapped, setTapped] = useState(false);   // the megaphone calls for attention until first tap
   const touch = typeof window !== 'undefined' && window.matchMedia?.('(hover: none)').matches;
   const [narrow, setNarrow] = useState(false);
@@ -176,7 +180,7 @@ export default function FlipBoard({ role, children, style, radius = 20, classNam
         >
           {current && (
             <div key={`${current._id}-${idx}`} className={`fb-msg${current.title || current.body || current.ctaUrl ? ' fb-msg--text' : ''}`}>
-              {isImage && <img className="fb-img" src={img} alt={current.title || label} draggable="false" />}
+              {isImage && <BoardPoster src={boardImageUrl(img)} title={current.title || label} onOpenChange={setPosterOpen} />}
               <div className="fb-content">
                 <div className="fb-text">
 <span className="fb-label">{current.kind === 'ad' ? null : <Megaphone size={11} strokeWidth={2.6} />}{label}</span>

@@ -31,6 +31,14 @@ const httpUrl = (v) => {
   if (s.startsWith('/uploads/')) return s;                       // our own upload
   try { const u = new URL(s); return ['http:', 'https:'].includes(u.protocol) ? u.href : null; } catch { return null; }
 };
+const boardAssetPath = name => '/uploads/branding/_platform/cloud/' + name;
+function displayImage(url) {
+  if (!url || !s3Enabled()) return url;
+  const name = url.split('/').pop();
+  return url === s3PublicUrl('platform/board/' + name) ? boardAssetPath(name) : url;
+}
+const displayImages = message => ({ ...message, imageUrl: displayImage(message.imageUrl), mobileImageUrl: displayImage(message.mobileImageUrl) });
+
 const ids = (list, max = 500) => [...new Set((Array.isArray(list) ? list : []).map(String).filter(isId))].slice(0, max);
 
 /** Validate + normalise a message from the super admin's form. Returns { doc } or { error }. */
@@ -98,7 +106,7 @@ saBoardRoutes.get('/', async (_req, res) => {
     const cids = [...new Set(items.flatMap((m) => (m.target?.centerIds || []).map(String)))];
     const centers = cids.length ? await Center.find({ _id: { $in: cids } }).select('centerName').lean() : [];
     const names = Object.fromEntries(centers.map((c) => [String(c._id), c.centerName]));
-    res.json({ success: true, data: items.map((m) => ({ ...m, centerNames: (m.target?.centerIds || []).map((id) => names[String(id)] || 'Deleted center') })) });
+    res.json({ success: true, data: items.map((m) => ({ ...displayImages(m), centerNames: (m.target?.centerIds || []).map((id) => names[String(id)] || 'Deleted center') })) });
   } catch (err) {
     logger.error('Board list failed:', { error: err?.message });
     serverError(res);
@@ -180,7 +188,7 @@ saBoardRoutes.post('/upload', strictLimiter,
       if (s3Enabled()) {
         const key = `platform/board/${name}`;
         await uploadToS3(req.file.buffer, key, req.file.mimetype);
-        url = s3PublicUrl(key);
+        url = boardAssetPath(name);
       } else {
         await fs.promises.mkdir(BOARD_DIR, { recursive: true });
         await fs.promises.writeFile(path.join(BOARD_DIR, name), req.file.buffer);
@@ -236,7 +244,7 @@ standaloneBoardRoutes.get('/', async (req, res) => {
     const items = await BoardMessage.find(audienceFilter(req))
       .select('kind title body imageUrl mobileImageUrl layout ctaLabel ctaUrl durationSec showOnLogin showOnClick updatedAt')
       .sort({ createdAt: -1 }).limit(10).lean();
-    res.json({ success: true, data: items });
+    res.json({ success: true, data: items.map(displayImages) });
   } catch (err) {
     logger.error('Board fetch failed:', { error: err?.message });
     serverError(res);

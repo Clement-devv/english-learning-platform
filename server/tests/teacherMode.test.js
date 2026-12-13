@@ -841,3 +841,66 @@ it('syncs a standalone teacher and workspace to the Nigeria timezone', async () 
   const profile = await call(timezoneTeacher, 'get', '/teachers/' + jwt.decode(timezoneTeacher.token).id);
   expect(profile.body.timezone).toBe('Africa/Lagos');
 });
+
+it('reviews self-registration and routes an unused invitation back to the administrator', async () => {
+  vi.stubEnv('SUPER_ADMIN_EMAIL', 'owner@example.test');
+  const applicant = { name: 'Application Test', email: 'applicant@example.test' };
+  const apply = () => request(app).post(root + '/register').send(applicant);
+  try {
+    expect((await apply()).status).toBe(200);
+    expect(sent.at(-1).to).toBe('owner@example.test');
+    const count = sent.length;
+    expect((await apply()).status).toBe(200);
+    expect(sent).toHaveLength(count);
+    expect((await request(app).get(root + '/admin/applications')).status).toBe(403);
+    const queue = (await admin('get', '/admin/applications')).body.data;
+    const entry = queue.find(w => w.email === applicant.email);
+    expect(entry.status).toBe('pending');
+    expect((await admin('post', '/admin/applications/' + entry._id + '/approve')).status).toBe(200);
+    expect(sent.at(-1).to).toBe(applicant.email);
+    expect((await apply()).status).toBe(200);
+    expect(sent.at(-1).subject).toContain('new invitation');
+    expect((await admin('post','/admin/workspaces/' + entry._id + '/resend')).status).toBe(200);
+    expect((await admin('get','/admin/applications')).body.data.some(w => w._id === entry._id)).toBe(false);
+    const setupToken = sent.at(-1).html.match(/teacher-mode\/setup\/([A-Za-z0-9_-]{43})/)[1];
+    const setup = await request(app).post(root + '/setup/' + setupToken).send({ password: 'Teacher@56789', acceptTerms: true, continent: 'Africa', gender: 'Prefer not to say' });
+    expect(setup.status).toBe(200);
+    const existing = await request(app).post(root + '/register').send({ ...applicant, email: applicant.email.toUpperCase() });
+    expect(existing.status).toBe(409);
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it('restores pending deletion, suspends after seven days, and accepts a support-only message', async () => {
+  vi.stubEnv('SUPER_ADMIN_EMAIL', 'owner@example.test');
+  try {
+    const address = 'deletion@example.test';
+    const person = await invite(address);
+    const w = await TeacherWorkspace.findOne({ email: address });
+    const route = '/admin/workspaces/' + w._id;
+    const { processTeacherDeletion } = await import('../utils/teacherDeletion.js');
+    const first = await admin('delete', route);
+    expect(first.status).toBe(200);
+    expect(sent.at(-1).subject).toContain('7 days');
+    expect((await admin('post', route + '/restore')).status).toBe(200);
+    await processTeacherDeletion({ ...w.toObject(), deletionDueAt: new Date(first.body.data.deletionDueAt) }, new Date(Date.now()+8*86400000));
+    expect((await TeacherWorkspace.findById(w._id)).status).toBe('active');
+    await admin('delete', route);
+    const scheduled = await TeacherWorkspace.findById(w._id);
+    const finalDay = new Date(scheduled.deletionDueAt);
+    await processTeacherDeletion(scheduled, new Date(+finalDay - 1));
+    expect(sent.at(-1).subject).toContain('today');
+    await processTeacherDeletion(scheduled, finalDay);
+    expect((await call(person, 'get', '/workspace')).status).not.toBe(200);
+    const login = await request(app).post(root + '/login').send({email:address,password:'Teacher@56789'});
+    expect(login.status).toBe(403);
+    expect(login.body.token).toBeUndefined();
+    const message = await request(app).post(root + '/suspended-message').send({supportToken:login.body.supportToken,message:'Please restore my workspace'});
+    expect(message.status).toBe(200);
+    expect(sent.at(-1).to).toBe('owner@example.test');
+    expect((await admin('get',route + '/messages')).body.data.some(row => row.text === 'Please restore my workspace')).toBe(true);
+    expect((await admin('patch',route).send({status:'active'})).status).toBe(200);
+    const invitation = await admin('post','/admin/workspaces').send({email:'unused@example.test',name:'Unused'});
+    expect((await admin('delete','/admin/workspaces/'+invitation.body.data.id)).status).toBe(200);
+    expect(await TeacherWorkspace.exists({email:'unused@example.test'})).toBeNull();
+  } finally { vi.unstubAllEnvs(); }
+});
